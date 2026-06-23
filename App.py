@@ -1,0 +1,1133 @@
+# =============================================================================
+# परियोजना: जिला पुलिस दैनिक ड्यूटी प्रबन्धन पोर्टल (बलरामपुर पुलिस)
+import os
+import sys
+import time
+import warnings
+import datetime as dt_module
+from datetime import datetime, date
+
+# तृतीय-पक्षीय महत्वपूर्ण लाइब्रेरीज़
+from numpy import long
+import streamlit as st
+import pandas as pd
+import mysql.connector
+from mysql.connector import Error
+
+# पांडास और सिस्टम की चेतावनियों को ब्लॉक करने के लिए सुरक्षा कवच
+warnings.filterwarnings("ignore", category=UserWarning)
+warnings.filterwarnings("ignore", category=FutureWarning)
+
+# =============================================================================
+# चरण 1: पोर्टल पेज कॉन्फ़िगरेशन एवं यूज़र इंटरफ़ेस (UI) एन्हांसमेंट (सॉलिड हाई-कॉन्ट्रास्ट)
+# =============================================================================
+st.set_page_config(
+    page_title="जिला पुलिस डेली ड्यूटी पोर्टल - बलरामपुर",
+    page_icon="🚓",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
+
+# कमान मुख्यालय एवं सभी थानों के लिए यूनिवर्सल थीम व ग्रिड टेक्स्ट फिक्स
+st.markdown("""
+    <style>
+    /* 1. मुख्य बैकग्राउंड - आपका पसंदीदा विंटेज लाइट क्रीम/खाकी शेड */
+    .stApp, .main {
+        background-color: #eaddca !important; 
+        font-family: 'Noto Sans', 'Mangal', 'Segoe UI', Tahoma, sans-serif !important;
+    }
+    
+    /* सामान्य टेक्स्ट एलिमेंट्स का रंग (डेटा ग्रिड को छुए बिना) */
+    .main p, .main label, .main span:not([style*="color"]) {
+        color: #000000 !important;
+    }
+    
+    /* डिफॉल्ट हेडर, फुटर को हटाना */
+    #MainMenu, header, footer, [data-testid="stHeader"], .stAppHeader {
+        visibility: hidden !important;
+        display: none !important;
+    }
+    
+    .block-container {
+        padding-top: 1.5rem !important;
+        padding-bottom: 2rem !important;
+        max-width: 96% !important;
+    }
+    
+    /* 2. मुख्य हेडिंग और टाइटल्स - गहरा बोल्ड ब्लैक */
+    h1, h2:not([style*="color"]), h3, h4, h5, h6 {
+        color: #000000 !important;
+        font-weight: bold !important;
+    }
+    
+    /* 3. बटन डिज़ाइन - स्क्रीनशॉट वाला डीप सॉलिड नेवी ब्लू */
+    .stButton>button {
+        background-color: #002147 !important;
+        color: #ffffff !important;
+        border: 1px solid #002147 !important;
+        border-radius: 6px !important;
+        font-weight: bold !important;
+        padding: 0.6rem 1rem !important;
+        font-size: 16px !important;
+    }
+    
+    .stButton>button:hover {
+        background-color: #00152e !important;
+        color: #ffffff !important;
+    }
+    
+    /* 4. इनपुट बॉक्स और सेलेक्टबॉक्स */
+    .stTextInput input, .stSelectbox div, .stDateInput input, .stMultiSelect div {
+        border: 1px solid #cccccc !important;
+        background-color: #f0f2f6 !important;
+        color: #000000 !important;
+        border-radius: 6px !important;
+    }
+    
+    /* 5. 🛠️ अचूक फिक्स: स्ट्रीमलिट के डिफ़ॉल्ट डेटा ग्रिड कंटेनर को सफ़ेद और बॉर्डर देना 🛠️ */
+    [data-testid="stDataFrame"], [data-testid="stTable"], .stDataFrame { 
+        background-color: #ffffff !important; 
+        border: 2px solid #002147 !important; 
+        border-radius: 8px !important;
+    }
+    
+    /* 6. मीट्रिक कार्ड्स फिक्स - नंबर कलर्स पूरी तरह सुरक्षित */
+    .metric-card {
+        background-color: #ffffff !important;
+        border: 2px solid #002147 !important;
+        border-left: 6px solid #002147 !important;
+        border-radius: 8px;
+        padding: 15px;
+        text-align: center;
+        margin-bottom: 10px;
+    }
+    .metric-card h2[style*="color"], .metric-card p[style*="color"] {
+        background-color: #ffffff !important;
+    }
+    
+    /* 7. टैब्स स्टाइलिंग - सक्रिय टैब के नीचे लाल पट्टी */
+    .stTabs [data-baseweb="tab-list"] {
+        background-color: transparent !important;
+        border-bottom: 2px solid #000000 !important;
+        padding: 2px;
+    }
+    .stTabs [data-baseweb="tab-list"] button {
+        color: #555555 !important;
+        font-size: 15px !important;
+        font-weight: bold !important;
+    }
+    .stTabs [data-baseweb="tab-list"] button[aria-selected="true"] {
+        color: #000000 !important;
+        border-bottom: 3px solid #ff4b4b !important;
+    }
+    
+    /* फ़ॉर्म्स एरिया */
+    [data-testid="stForm"] {
+        background-color: #fcfdfe !important;
+        border: 2px solid #002147 !important;
+    }
+    </style>
+""", unsafe_allow_html=True)
+
+# 🛠️ जादुई थीम ओवरराइडर: जो स्ट्रीमलिट कैनवास इंजन को अंदर से मजबूर करेगा टेक्स्ट दिखाने के लिए
+st.markdown("""
+    <script>
+    // स्ट्रीमलिट ग्रिड के अंदरूनी कॉन्फ़िगरेशन को जबरन डार्क टेक्स्ट पर रीसेट करना
+    const fixStreamlitGrid = () => {
+        const canvases = document.querySelectorAll('canvas');
+        canvases.forEach(canvas => {
+            // कैनवास रेंडरर को ब्लैक टेक्स्ट के लिए ट्रिगर करना
+            canvas.style.setProperty('color', '#000000', 'important');
+        });
+    };
+    // हर आधे सेकंड में ग्रिड चेक करना ताकि टैब बदलने पर भी काम करे
+    setInterval(fixStreamlitGrid, 500);
+    </script>
+""", unsafe_allow_html=True)
+
+# =============================================================================
+# चरण 2: डेटाबेस कनेक्शन कोर इंजन एवं कॉन्फ़िगरेशन
+# =============================================================================
+DB_HOST = "localhost"
+DB_USER = "root"
+DB_PASS = "Virajsri@2026"
+DB_NAME = "balrampur_police"
+
+def get_db_connection():
+    try:
+        connection = mysql.connector.connect(
+            host=DB_HOST,
+            user=DB_USER,
+            password=DB_PASS,
+            database=DB_NAME,
+            charset='utf8mb4',
+            use_unicode=True,
+            auth_plugin='mysql_native_password'
+        )
+        return connection
+    except Error as e:
+        st.error(f"⚠️ डेटाबेस क्रिटिकल एरर: कनेक्शन स्थापित नहीं हो सका। विवरण: {e}")
+        return None
+
+def check_and_initialize_database():
+    conn = get_db_connection()
+    if conn is None:
+        return False
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SET NAMES utf8mb4;")
+        
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS employees (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                pno_number VARCHAR(50) UNIQUE NOT NULL,
+                emp_name VARCHAR(150) NOT NULL,
+                designation VARCHAR(100) NOT NULL,
+                Thana VARCHAR(150) NOT NULL,
+                mobile_number VARCHAR(20) DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+        
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS duty_allocations (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                duty_date DATE NOT NULL,
+                pno_number VARCHAR(50) NOT NULL,
+                emp_name VARCHAR(150) NOT NULL,
+                rank_name VARCHAR(100) NOT NULL,
+                thana VARCHAR(150) NOT NULL,
+                duty_details TEXT NOT NULL,
+                allocated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY unique_date_pno (duty_date, pno_number)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return True
+    except Error as e:
+        st.error(f"डेटाबेस इनिशियलाइजेशन में त्रुटि: {e}")
+        if conn and conn.is_connected():
+            conn.close()
+        return False
+
+check_and_initialize_database()
+
+# =============================================================================
+# चरण 3: मास्टर डेटा सूचियाँ (Master Roster Reference Data)
+# =============================================================================
+THANA_LIST = [
+    "कोतवाली नगर", "कोतवाली देहात", "तुलसीपुर", "गैसड़ी", "पचपेड़वा", "कोतवाली जरवा", 
+    "महाराजगंज", "ललिया", "हरैया", "उतरौला", "सादुल्लानगर", "रेहरा बाज़ार", 
+    "गौरा चौराहा", "गैड़ास बुजुर्ग", "श्रीदत्तगंज", "ए0एच0टी0 थाना", "सीसीटीएनएस शाखा", 
+    "रिजर्व पुलिस लाइन", "महिला थाना", "साइबर क्राइम थाना"
+]
+
+DUTY_TYPES = [
+    "लॉ एंड ओरडर (L&O)", "वीआईपी (VIP) – ड्यूटी", "पिकेट/गश्त", "कम्प्यूटर ड्यूटी", 
+    "सीसीटीएनएस ड्यूटी", "कार्यालय ड्यूटी", "संतरी ड्यूटी", "कोर्ट ड्यूटी", 
+    "समन तामीला", "तफ्तीश/जांच", "चाइल्डकेयर अवकाश", "पितृत्व अवकाश", 
+    "मातृत्व अवकाश", "आकस्मिक अवकाश", "प्रसूति अवकाश", "उपार्जित अवकाश", 
+    "सामान्य अवकाश", "गैर हाजिर", "निलम्बित", "अन्य"
+]
+
+USER_CREDENTIALS = {
+    "hq_master":  "hq@123", 
+    "9454403019": "thana@3019", 
+    "9454403020": "thana@3020",
+    "9454404895": "thana@4895", 
+    "9454403022": "thana@3022", 
+    "9454403025": "thana@3025",
+    "9454403023": "thana@3023", 
+    "9454403026": "thana@3026", 
+    "9454403030": "thana@3030",
+    "9454403021": "thana@3021", 
+    "9454403024": "thana@3024", 
+    "9454403027": "thana@3027",
+    "9454403031": "thana@3031", 
+    "7317724235": "thana@4235", 
+    "9454403028": "thana@3028",
+    "7398638787": "thana@8787", 
+    "9454403039": "thana@3039", 
+    "9454402345": "thana@2345",
+    "7839855506": "thana@5506", 
+    "7839855004": "thana@5004"
+}
+
+THANA_MAPPING = {
+    "9454403019": "कोतवाली नगर", 
+    "9454403020": "कोतवाली देहात", 
+    "9454404895": "महिला थाना",
+    "9454403022": "गौरा चौराहा", 
+    "9454403025": "ललिया", 
+    "9454403023": "हरैया",
+    "9454403026": "महाराजगंज", 
+    "9454403030": "तुलसीपुर", 
+    "9454403021": "गैसड़ी",
+    "9454403024": "कोतवाली जरवा", 
+    "9454403027": "पचपेड़वा", 
+    "9454403031": "उतरौला",
+    "7317724235": "श्रीदत्तगंज", 
+    "7398638787": "गैड़ास बुजुर्ग", 
+    "9454403028": "रेहरा बाज़ार",
+    "9454403039": "सादुल्लानगर", 
+    "9454402345": "रिजर्व पुलिस लाइन", 
+    "7839855506": "ए0एच0टी0 थाना",
+    "7839855004": "साइबर क्राइम थाना"
+}
+
+# =============================================================================
+# चरण 4: स्टेट मैनेजमेंट इंजन (डेटा गायब होने से बचाने वाला सुरक्षा कवच)
+# =============================================================================
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
+if "user_role" not in st.session_state:
+    st.session_state.user_role = None
+if "search_results_df" not in st.session_state:
+    st.session_state.search_results_df = None
+if "current_rank_filter" not in st.session_state:
+    st.session_state.current_rank_filter = "सभी"
+if "executed_thana_search" not in st.session_state:
+    st.session_state.executed_thana_search = ""
+if "duty_points_list" not in st.session_state:
+    st.session_state.duty_points_list = []
+if "thana_points_list" not in st.session_state:
+    st.session_state.thana_points_list = []
+if "master_review_active" not in st.session_state:
+    st.session_state.master_review_active = False
+if "master_selected_pnos_final" not in st.session_state:
+    st.session_state.master_selected_pnos_final = []
+
+# लाइव रिपोर्ट को मेमोरी स्टेट में लॉक करना ताकि रीफ्रेश होने पर गायब न हो
+if "live_report_df" not in st.session_state:
+    st.session_state.live_report_df = None
+if "live_report_metrics" not in st.session_state:
+    st.session_state.live_report_metrics = {}
+
+# =============================================================================
+# चरण 5: गेटवे सुरक्षा कवच (Login Interface Module)
+# =============================================================================
+if not st.session_state.logged_in:
+    st.markdown("<br><br>", unsafe_allow_html=True)
+    col_c1, col_center, col_c2 = st.columns([1, 2, 1])
+    
+    with col_center:
+        st.markdown("<h1 style='color:#002147; margin-bottom:5px; text-align:center; font-size: 32px;'>🚨 उत्तर प्रदेश पुलिस | जनपद बलरामपुर</h1>", unsafe_allow_html=True)
+        st.markdown("<h3 style='margin-top:0; color:#000000; text-align:center; margin-bottom:30px; font-size: 18px;'>दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग वेब पोर्टल</h3>", unsafe_allow_html=True)
+        
+        with st.container(border=True):
+            st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>🔐 लॉगिन ऑथेंटिकेशन</h4>", unsafe_allow_html=True)
+            username_input = st.text_input("👤 यूज़रनेम (CUG मोबाइल नंबर / HQ आईडी)", placeholder="यहाँ दर्ज करें...")
+            password_input = st.text_input("🔑 पासवर्ड (Secure Password)", type="password", placeholder="••••••••")
+            
+            st.markdown("<br>", unsafe_allow_html=True)
+            if st.button("🔓 सुरक्षा लॉगिन सत्यापित करें", use_container_width=True):
+                u_clean = username_input.strip()
+                p_clean = password_input.strip()
+                
+                if u_clean in USER_CREDENTIALS and USER_CREDENTIALS[u_clean] == p_clean:
+                    st.session_state.logged_in = True
+                    st.session_state.user_role = u_clean
+                    st.success("✅ क्रेडेंशियल्स सत्यापित! सुरक्षित सत्र प्रारंभ हो रहा है...")
+                    time.sleep(0.6)
+                    st.rerun()
+                else:
+                    st.error("❌ अमान्य यूज़रनेम अथवा पासवर्ड! कृपया सही विवरण दर्ज करें।")
+
+# =============================================================================
+# चरण 6: मुख्य सुरक्षित कमान क्षेत्र (Authenticated Frame)
+# =============================================================================
+else:
+    col_main_title, col_logout_panel = st.columns([8, 2])
+    with col_main_title:
+        st.markdown("### <span style='color:#002147;'>🚓 पुलिस अधीक्षक कार्यालय, जनपद बलरामपुर</span>", unsafe_allow_html=True)
+    with col_logout_panel:
+        if st.button("🔒 लॉगआउट", use_container_width=True):
+            st.session_state.logged_in = False
+            st.session_state.user_role = None
+            st.session_state.search_results_df = None
+            st.session_state.live_report_df = None
+            st.session_state.live_report_metrics = {}
+            st.session_state.duty_points_list = []
+            st.session_state.thana_points_list = []
+            st.session_state.master_review_active = False
+            st.success("सत्र समाप्त कर दिया गया है।")
+            time.sleep(0.5)
+            st.rerun()
+            
+    st.markdown("<hr style='border:2px solid #002147; margin-top:5px; margin-bottom:20px;'>", unsafe_allow_html=True)
+
+    # =========================================================================
+    # मॉड्यूलर सेक्शन A: मुख्यालय कमान कंसोल (HQ MASTER VIEW)
+    # =========================================================================
+    if st.session_state.user_role == "hq_master":
+        st.markdown("<h2 style='color:#002147; margin-top:0;'>📊 कमाण्ड मुख्यालय (Super Control Panel)</h2>", unsafe_allow_html=True)
+        
+        hq_tab1, hq_tab2, hq_tab3 = st.tabs([
+            "📋 लाइव ड्यूटी ट्रैकर ", 
+            "👮 जनपद कर्मी मास्टर खोज ", 
+            "🤖 स्मार्ट ऑटो-ड्यूटी जनरेटर (HQ)"
+        ])
+        
+       # --- मुख्यालय टैब 1: लाइव ड्यूटी ट्रैकर ---
+        with hq_tab1:
+            st.markdown("#### 🔍 दैनिक विंग फ़िल्टर एवं लाइव ऑडिट टूल्स")
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                target_track_date = st.date_input("ऑडिट दिनांक", date.today(), key="hq_track_date_v6")
+            with c2:
+                target_track_thana = st.selectbox("थाना फ़िल्टर", ["जनपद के सभी थाने"] + THANA_LIST, key="hq_track_thana_v6")
+            with c3:
+                target_track_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="hq_track_duty_v6")
+                
+            if st.button("🔍 लाइव डेटाबेस सिंक एवं रीफ्रेश करें", type="primary", use_container_width=True):
+                conn = get_db_connection()
+                if conn is not None:
+                    try:
+                        cursor = conn.cursor()
+                        cursor.execute("SET NAMES utf8mb4;")
+                        
+                        # --- आपकी पुरानी गणना (Calculations) बिल्कुल सुरक्षित है ---
+                        if target_track_thana == "जनपद के सभी थाने":
+                            q_sanctioned = "SELECT COUNT(*) FROM employees"
+                            s_params = []
+                        else:
+                            q_sanctioned = "SELECT COUNT(*) FROM employees WHERE Thana = %s"
+                            s_params = [target_track_thana]
+                            
+                        cursor.execute(q_sanctioned, s_params)
+                        allowed_strength = cursor.fetchone()[0]
+                        
+                        q_alloc = """
+                            SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर', emp_name AS 'कर्मचारी का नाम', 
+                                   rank_name AS 'पदनाम', thana AS 'थाना/शाखा', duty_details AS 'आवंटित ड्यूटी विवरण' 
+                            FROM duty_allocations WHERE duty_date = %s
+                        """
+                        alloc_params = [target_track_date]
+                        
+                        if target_track_thana != "जनपद के सभी थाने":
+                            q_alloc += " AND thana = %s"
+                            alloc_params.append(target_track_thana)
+                        if target_track_duty != "सभी ड्यूटियाँ":
+                            q_alloc += " AND duty_details LIKE %s"
+                            alloc_params.append(f"%{target_track_duty}%")
+                            
+                        df_live_duty = pd.read_sql(q_alloc, conn, params=alloc_params)
+                        
+                        # PNO क्लीनिंग लॉजिक भी सुरक्षित है
+                        if 'PNO नंबर' in df_live_duty.columns:
+                            df_live_duty['PNO नंबर'] = df_live_duty['PNO नंबर'].fillna(0).astype('Int64').astype(str).replace('<NA>', '').replace('0', '')
+                        
+                        total_fed_count = len(df_live_duty)
+                        not_fed_count = max(0, allowed_strength - total_fed_count)
+                        
+                        # ==============================================================================
+                        # केवल यहाँ से प्रदर्शन (UI Display) का नया साफ़ लॉजिक शुरू होता है
+                        # ==============================================================================
+                        thana_custom_sets = set()
+                        try:
+                            cursor_chk = conn.cursor()
+                            cursor_chk.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
+                            thana_custom_sets = set([row[0] for row in cursor_chk.fetchall()])
+                            cursor_chk.close()
+                        except Exception as e_chk:
+                            pass
+                        
+                        # अंग्रेजी/हिंदी मिलान को फुलप्रूफ बनाने के लिए कॉमन कीवर्ड्स
+                        common_keywords = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+                        
+                        thana_duty_rows = []
+                        hq_duty_rows = []
+                        
+                        if not df_live_duty.empty:
+                            for _, row_duty in df_live_duty.iterrows():
+                                r_details = str(row_duty.get('आवंटित ड्यूटी विवरण', '')).strip().lower()
+                                
+                                # यदि पॉइंट सीधा मैच हो या उसमें वीर विनय चौराहा जैसा कीवर्ड हो, तो वह थाना स्तर की ड्यूटी है
+                                if r_details in thana_custom_sets or any(kw in r_details for kw in common_keywords):
+                                    thana_duty_rows.append(row_duty)
+                                else:
+                                    hq_duty_rows.append(row_duty)
+                            
+                            formatted_date = target_track_date.strftime('%d-%m-%Y')
+                            
+                            # 🔄 सुधार: फिक्स नाम हटाकर इसे पूरी तरह डायनेमिक (सभी थानों हेतु यूनिवर्सल) कर दिया है
+                            display_thana_name = "के समस्त थानों का संयुक्त" if target_track_thana == "जनपद के सभी थाने" else f" {target_track_thana}"
+                            
+                            count_thana = len(thana_duty_rows)
+                            count_hq = len(hq_duty_rows)
+                            
+                            # 🎯 आपका विशेष बिंदु: मुख्यालय मास्टर लॉगिन पेज पर बकायदा सटीक संदेश रिपोर्टिंग
+                            st.markdown("<br>", unsafe_allow_html=True)
+                            if count_thana > 0 and count_hq == 0:
+                                st.success(f"📢 **आज थाना स्तर से {count_thana} कर्मियों की ड्यूटी लगी है, मुख्यालय स्तर से आज की तारीख ({formatted_date}) में कोई ड्यूटी नहीं लगी है।**")
+                            elif count_thana == 0 and count_hq > 0:
+                                st.info(f"🏢 **आज जनपद मुख्यालय स्तर से {count_hq} कर्मियों की ऑटो ड्यूटी लगी है, थाना स्तर से आज की तारीख ({formatted_date}) में कोई ड्यूटी नहीं लगी है।**")
+                            elif count_thana > 0 and count_hq > 0:
+                                st.success(f"📊 **आज संयुक्त ड्यूटी विवरण ➔ थाना स्तर से: {count_thana} कर्मी | जनपद मुख्यालय स्तर से: {count_hq} कर्मी (तारीख: {formatted_date})**")
+                            st.markdown("---")
+                            
+                            # 1. थाना स्तर की ड्यूटी टेबल (शीर्षक के साथ)
+                            if count_thana > 0:
+                                df_thana_final = pd.DataFrame(thana_duty_rows)
+                                st.markdown(f"📋 **थाना {display_thana_name} ड्यूटी चार्ट, दिनांक: {formatted_date}**")
+                                st.dataframe(df_thana_final.reset_index(drop=True), use_container_width=True)
+                                st.markdown("<br>", unsafe_allow_html=True)
+                            
+                            # 2. जनपद मुख्यालय स्तर की ड्यूटी टेबल (शीर्षक के साथ)
+                            if count_hq > 0:
+                                df_hq_final = pd.DataFrame(hq_duty_rows)
+                                st.markdown(f"🏢 **जनपद मुख्यालय स्तर से लगाई गई ऑटो ड्यूटी, दिनांक: {formatted_date}**")
+                                st.dataframe(df_hq_final.reset_index(drop=True), use_container_width=True)
+                                
+                            if len(thana_duty_rows) == 0 and len(hq_duty_rows) == 0:
+                                st.info("💡 चयनित फ़िल्टर और तिथि के अनुसार वर्तमान में कोई ड्यूटी आवंटित नहीं पाई गई।")
+                        else:
+                            st.info("💡 चयनित फ़िल्टर और तिथि के अनुसार वर्तमान में कोई ड्यूटी आवंटित नहीं पाई गई।")
+                            
+                    except Exception as e_main:
+                        st.error(f"डेटाबेस सिंक त्रुटि: {str(e_main)}")
+                    finally:
+                        conn.close()
+        # --- मुख्यालय टैब 2: कर्मी खोज इंजन ---
+        with hq_tab2:
+            st.markdown("#### 🔍 एडवांस्ड सिपाही/अधिकारी खोज इंजन (क्रॉस-मैपिंग)")
+            sc1, sc2, sc3 = st.columns(3)
+            with sc1:
+                src_thana = st.selectbox("थाना विंग चयन", ["जनपद के सभी थाने"] + THANA_LIST, key="hq_src_thana_v6")
+            with sc2:
+                src_pno = st.text_input("यूनिक PNO नंबर खोजें", "", placeholder="PNO दर्ज करें...", key="hq_src_pno_v6").strip()
+            with sc3:
+                src_name = st.text_input("नाम खोजें (वाइल्डकार्ड)", "", placeholder="नाम दर्ज करें...", key="hq_src_name_v6").strip()
+                
+            execute_search = st.button("🔍 कमाण्ड रिकॉर्ड डेटाबेस सर्च करें", use_container_width=True, key="hq_src_btn_v6")
+            
+            if not execute_search and st.session_state.executed_thana_search != src_thana:
+                st.session_state.search_results_df = None
+                st.session_state.current_rank_filter = "सभी"
+                
+            if execute_search:
+                st.session_state.current_rank_filter = "सभी"
+                st.session_state.executed_thana_search = src_thana
+                
+                conn = get_db_connection()
+                if conn is not None:
+                    try:
+                        cursor = conn.cursor()
+                        cursor.execute("SET NAMES utf8mb4;")
+                        
+                        base_query = "SELECT pno_number, emp_name, designation, Thana, mobile_number FROM employees WHERE 1=1"
+                        query_params = []
+                        
+                        if src_thana != "जनपद के सभी थाने":
+                            base_query += " AND Thana = %s"
+                            query_params.append(src_thana)
+                        if src_pno:
+                            base_query += " AND pno_number LIKE %s"
+                            query_params.append(f"%{src_pno}%")
+                        if src_name:
+                            base_query += " AND emp_name LIKE %s"
+                            query_params.append(f"%{src_name}%")
+                        
+                        df_raw_emp = pd.read_sql(base_query, conn, params=query_params)
+                        conn.close()
+                        
+                        if not df_raw_emp.empty:
+                            df_structured = pd.DataFrame()
+                            df_structured['PNO'] = df_raw_emp['pno_number']
+                            df_structured['नाम'] = df_raw_emp['emp_name']
+                            df_structured['पदनाम'] = df_raw_emp['designation'].fillna("अपरिभाषित")
+                            df_structured['थाना'] = df_raw_emp['Thana'].fillna("अपरिभाषित")
+                            df_structured['मोबाइल'] = df_raw_emp['mobile_number'].fillna("N/A")
+                            
+                            st.session_state.search_results_df = df_structured
+                        else:
+                            st.session_state.search_results_df = "EMPTY_ROSTER"
+                    except Error as ex_src:
+                        st.error(f"सर्च इंजन क्रैश अलर्ट: {ex_src}")
+                        if conn.is_connected(): conn.close()
+                        
+            if st.session_state.search_results_df is not None:
+                if isinstance(st.session_state.search_results_df, str) and st.session_state.search_results_df == "EMPTY_ROSTER":
+                    st.warning("⚠️ कोई मिलान रिकॉर्ड स्थापित नहीं हो सका।")
+                else:
+                    df_master_view = st.session_state.search_results_df
+                    if st.session_state.executed_thana_search == "जनपद के सभी थाने" and not src_pno and not src_name:
+                        st.markdown("### 📊 जनपद बलरामपुर - थानावार एवं पदवार नफरी वर्गीकरण मैट्रिक्स")
+                        crosstab_df = pd.crosstab(df_master_view['थाना'], df_master_view['पदनाम'], margins=True, margins_name='कुल कमाण्ड नफरी')
+                        st.dataframe(crosstab_df, use_container_width=True)
+                        st.markdown("<hr style='border-top: 1px dashed #002147;'>", unsafe_allow_html=True)
+                        st.markdown("#### 👮 मास्टर रोस्टर सूची")
+                        st.dataframe(df_master_view, use_container_width=True)
+                    else:
+                        total_found_strength = len(df_master_view)
+                        rank_frequency = df_master_view['पदनाम'].value_counts()
+                        
+                        st.markdown(f"#### 📊 {st.session_state.executed_thana_search} - रैंक-वार लाइव नफरी")
+                        btn_cols = st.columns(len(rank_frequency) + 1)
+                        with btn_cols[0]:
+                            if st.button(f"🌐 पूरी फोर्स" if len(f"🌐 पूरी फोर्स\n\n{total_found_strength:02d}") > 10 else f"🌐 पूरी फोर्स\n\n{total_found_strength:02d}", key="hq_btn_all_f", use_container_width=True):
+                                st.session_state.current_rank_filter = "सभी"
+                                st.rerun()
+                                
+                        for idx, (r_title, r_count) in enumerate(rank_frequency.items(), start=1):
+                            with btn_cols[idx]:
+                                if st.button(f"👮 {r_title}\n\n{r_count:02d}", key=f"hq_btn_rk_{idx}", use_container_width=True):
+                                    st.session_state.current_rank_filter = r_title
+                                    st.rerun()
+                                    
+                        st.markdown("<br>", unsafe_allow_html=True)
+                        chosen_rk = st.session_state.current_rank_filter
+                        if chosen_rk != "सभी":
+                            df_sub_filtered = df_master_view[df_master_view['पदनाम'] == chosen_rk]
+                            st.dataframe(df_sub_filtered, use_container_width=True)
+                        else:
+                            st.dataframe(df_master_view, use_container_width=True)
+
+       # --- मुख्यालय टैब 3: ऑटो ड्यूटी प्रबन्धन इंजन ---
+        with hq_tab3:
+            st.markdown("### 🤖 ऑटोमेटिक रैंडमाइजेशन ड्यूटी आवंटन (मुख्यालय)")
+            ac1, ac2 = st.columns(2)
+            with ac1:
+                hq_auto_thana = st.selectbox("ऑटो ड्यूटी के लिए थाना चुनें", ["थाना चयन करें"] + THANA_LIST, key="hq_auto_th_v6")
+            with ac2:
+                hq_auto_date = st.date_input("टारगेट ड्यूटी तिथिकरण", date.today(), key="hq_auto_dt_v6")
+                
+            if hq_auto_thana != "थाना चयन करें":
+                conn = get_db_connection()
+                if conn is not None:
+                    try:
+                        cursor = conn.cursor()
+                        cursor.execute("SET NAMES utf8mb4;")
+                        
+                        q_all_th_emp = "SELECT pno_number, emp_name, designation FROM employees WHERE TRIM(Thana) = TRIM(%s)"
+                        df_all_th_emp = pd.read_sql(q_all_th_emp, conn, params=[hq_auto_thana])
+                        
+                        q_busy_emp = "SELECT pno_number, duty_details, thana FROM duty_allocations WHERE duty_date = %s"
+                        df_busy_emp = pd.read_sql(q_busy_emp, conn, params=[hq_auto_date])
+                        conn.close()
+                        
+                        busy_dict_map = {}
+                        if not df_busy_emp.empty:
+                            df_busy_emp['pno_c'] = df_busy_emp['pno_number'].astype(str).str.strip()
+                            busy_dict_map = dict(zip(df_busy_emp['pno_c'], df_busy_emp['duty_details']))
+                            
+                        if not df_all_th_emp.empty:
+                            df_all_th_emp['PNO_Clean'] = df_all_th_emp['pno_number'].astype(str).str.strip()
+                            
+                            free_pool_list = []
+                            busy_pool_list = []
+                            
+                            for _, r_emp in df_all_th_emp.iterrows():
+                                p_key = r_emp['PNO_Clean']
+                                if p_key in busy_dict_map:
+                                    busy_pool_list.append({
+                                        "PNO": p_key, "नाम": r_emp['emp_name'], "पदनाम": r_emp['designation'], "व्यस्तता कारण": busy_dict_map[p_key]
+                                    })
+                                else:
+                                    free_pool_list.append(r_emp)
+                                    
+                            count_busy = len(busy_pool_list)
+                            count_free = len(free_pool_list)
+                            
+                            st.info(f"📢 **लाइव इंटेलिजेंस रिपोर्ट ({hq_auto_thana}):** "
+                                    f"इस थाने में कुल बल **{len(df_all_th_emp)}** है। "
+                                    f"इसमें से **{count_busy}** कर्मी पूर्व आवंटित ड्यूटी/अवकाश पर रिजर्व हैं। "
+                                    f"मुख्यालय ऑटो-ड्यूटी आवंटन के लिए कुल **{count_free}** बल उपलब्ध है।")
+                            
+                            st.markdown("<hr style='border-top: 1px solid #002147;'>", unsafe_allow_html=True)
+                            st.markdown("#### 📊 पदवार वर्गीकरण एवं फ़ोर्स एक्टिवेशन चयन")
+                            
+                            hq_final_selected_pnos = []
+                            unique_ranks = sorted(list(df_all_th_emp['designation'].unique()))
+                            
+                            for rk_item in unique_ranks:
+                                rk_free = [x for x in free_pool_list if x['designation'] == rk_item]
+                                rk_busy = [x for x in busy_pool_list if x['पदनाम'] == rk_item]
+                                
+                                exp_label = f"🔹 {rk_item} संवर्ग (उपलब्ध फ़ोर्स: {len(rk_free)} | व्यस्त फ़ोर्स: {len(rk_busy)})"
+                                
+                                with st.expander(exp_label):
+                                    if rk_busy:
+                                        st.warning(f"⚠️ इस रैंक के {len(rk_busy)} कर्मी पहले से कार्यों में लगे हैं:")
+                                        st.table(pd.DataFrame(rk_busy))
+                                        
+                                    if rk_free:
+                                        st.markdown("<p style='color:green; font-weight:bold;'>✅ ऑटो-ड्यूटी में शामिल करने के लिए सिलेक्ट करें:</p>", unsafe_allow_html=True)
+                                        grid_cols = st.columns(2)
+                                        for s_idx, s_row in enumerate(rk_free):
+                                            target_col = grid_cols[0] if s_idx % 2 == 0 else grid_cols[1]
+                                            p_code = s_row['PNO_Clean']
+                                            with target_col:
+                                                chk_val = st.checkbox(f"👮 {s_row['emp_name']} (PNO: {p_code})", value=True, key=f"hq_auto_select_pno_{p_code}")
+                                                if chk_val: hq_final_selected_pnos.append(p_code)
+                                    else:
+                                        st.info("इस पदनाम के अंतर्गत कोई भी जवान वर्तमान में फ्री पूल में उपलब्ध नहीं है।")
+                                        
+                            st.markdown("<hr style='border-top: 1px solid #002147;'>", unsafe_allow_html=True)
+                            st.markdown("#### 📍 आज के ड्यूटी पॉइंट का निर्धारण")
+                            
+                            # --- डेटाबेस से सिलेक्टेड थाने के पंजीकृत ड्यूटी पॉइंट्स डायनेमिकली लोड करना ---
+                            db_thana_points = []
+                            conn_pts = get_db_connection()
+                            if conn_pts is not None:
+                                try:
+                                    cursor_pts = conn_pts.cursor()
+                                    q_fetch_pts = "SELECT point_name FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) = LOWER(TRIM(%s)) ORDER BY point_name ASC"
+                                    cursor_pts.execute(q_fetch_pts, [hq_auto_thana])
+                                    db_thana_points = [row[0] for row in cursor_pts.fetchall()]
+                                    cursor_pts.close()
+                                except Exception as e_pts_load:
+                                    pass
+                                finally:
+                                    conn_pts.close()
+
+                            # ड्रॉपडाउन के लिए विकल्प सूची तैयार करना
+                            all_point_options = [f"📊 {hq_auto_thana} के समस्त ड्यूटी (रैंडम आवंटन)"] + db_thana_points
+
+                            pt_c1, pt_c2, pt_c3 = st.columns([3, 2, 1])
+                            with pt_c1:
+                                # टेक्स्ट इनपुट को बदलकर डायनेमिक ड्रॉपडाउन लगाया गया
+                                in_pt_name = st.selectbox("पॉइंट का नाम चुनें", all_point_options, key="hq_in_pt_name_dropdown_v6")
+                            with pt_c2:
+                                in_pt_rank = st.selectbox("आवश्यक पदनाम श्रेणी", sorted(list(df_all_th_emp['designation'].unique())), key="hq_in_pt_rk")
+                            with pt_c3:
+                                in_pt_count = st.number_input("आवश्यक जवानों की संख्या", min_value=1, max_value=50, value=1, key="hq_in_pt_cnt")
+                                
+                            if st.button("➕ ड्यूटी पॉइंट ग्रिड में जोड़ें", use_container_width=True, key="hq_btn_add_pt_v6"):
+                                if in_pt_name.strip():
+                                    st.session_state.duty_points_list.append({
+                                        "name": in_pt_name.strip(), "rank": in_pt_rank, "count": int(in_pt_count)
+                                    })
+                                    st.toast("सफलतापूर्वक पॉइंट जोड़ा गया!")
+                                    st.rerun()
+
+                            if st.session_state.duty_points_list:
+                                st.markdown("##### 📋 वर्तमान मास्टर ड्यूटी आवश्यकता मैट्रिक्स:")
+                                df_pts_display = pd.DataFrame(st.session_state.duty_points_list)
+                                df_pts_display.columns = ['ड्यूटी पॉइंट का नाम', 'वांछित रैंक', 'आवश्यक नफरी संख्या']
+                                st.table(df_pts_display)
+                                
+                                if st.button("🗑️ पूरी पॉइंट सूची डिलीट (साफ़) करें", key="hq_clear_pts_btn"):
+                                    st.session_state.duty_points_list = []
+                                    st.rerun()
+                                    
+                            st.markdown("<hr style='border-top: 1px solid #002147;'>", unsafe_allow_html=True)
+                            
+                            if st.button(f"⚡ {hq_auto_thana} हेतु स्वचालित ऑटो-ड्यूटी इंजन रन करें", use_container_width=True, type="primary"):
+                                if not st.session_state.duty_points_list:
+                                    st.error("❌ ड्यूटी लगाने से पहले कृपया ऊपर कम से कम एक ड्यूटी पॉइंट अवश्य जोड़ें!")
+                                elif not hq_final_selected_pnos:
+                                    st.error("❌ आपने ड्यूटी आवंटन पूल से सभी जवानों को अनचेक कर दिया है!")
+                                else:
+                                    st.session_state.master_review_active = True
+                                    st.session_state.master_selected_pnos_final = hq_final_selected_pnos
+                                    st.rerun()
+                                    
+                            if st.session_state.get("master_review_active", False):
+                                st.markdown("<div class='review-box'><h4>⚠️ अंतिम समीक्षा एवं रैंडमाइजेशन कन्फर्मेशन स्क्रीन</h4></div>", unsafe_allow_html=True)
+                                if st.button("✅ हाँ, डेटा सत्यापित है - ड्यूटी सेव करें", use_container_width=True):
+                                    try:
+                                        import random
+                                        conn = get_db_connection()
+                                        cursor = conn.cursor()
+                                        
+                                        df_pool_final = df_all_th_emp[df_all_th_emp['PNO_Clean'].isin(st.session_state.master_selected_pnos_final)].copy()
+                                        df_shuffled = df_pool_final.sample(frac=1).reset_index(drop=True)
+                                        
+                                        success_alloc_count = 0
+                                        for target_pt in st.session_state.duty_points_list:
+                                            p_name_raw = target_pt["name"]
+                                            p_rank = target_pt["rank"]
+                                            p_qty = target_pt["count"]
+                                            
+                                            df_matched_rank = df_shuffled[df_shuffled['designation'] == p_rank]
+                                            if len(df_matched_rank) >= p_qty:
+                                                df_selected_staff = df_matched_rank.head(p_qty)
+                                                for _, r_staff in df_selected_staff.iterrows():
+                                                    # 🧠 अगर 'समस्त ड्यूटी पॉइंट्स' चुना गया है, तो मास्टर लिस्ट से रैंडमली कोई एक पॉइंट चुनें
+                                                    if f"{hq_auto_thana} के समस्त ड्यूटी पॉइंट्स" in p_name_raw:
+                                                        if db_thana_points:
+                                                            p_name = random.choice(db_thana_points)
+                                                        else:
+                                                            p_name = f"{hq_auto_thana} सामान्य गश्त"
+                                                    else:
+                                                        p_name = p_name_raw
+
+                                                    q_upsert = """
+                                                        INSERT INTO duty_allocations (duty_date, pno_number, emp_name, rank_name, thana, duty_details)
+                                                        VALUES (%s, %s, %s, %s, %s, %s)
+                                                        ON DUPLICATE KEY UPDATE duty_details = %s, thana = %s, emp_name = %s, rank_name = %s
+                                                    """
+                                                    cursor.execute(q_upsert, [
+                                                        hq_auto_date, r_staff['PNO_Clean'], r_staff['emp_name'], 
+                                                        p_rank, hq_auto_thana, p_name, p_name, hq_auto_thana, 
+                                                        r_staff['emp_name'], p_rank
+                                                    ])
+                                                    success_alloc_count += 1
+                                                    
+                                                df_shuffled = df_shuffled[~df_shuffled['PNO_Clean'].isin(df_selected_staff['PNO_Clean'].tolist())]
+                                            else:
+                                                st.warning(f"⚠️ पर्याप्त संख्या में {p_rank} उपलब्ध नहीं थे।")
+                                                
+                                        conn.commit()
+                                        cursor.close()
+                                        conn.close()
+                                        st.success(f"🎉 कुल {success_alloc_count} कर्मियों की ऑटो-ड्यूटी सेव कर दी गई है।")
+                                        st.session_state.master_review_active = False
+                                        st.session_state.duty_points_list = []
+                                        time.sleep(1.5)
+                                        st.rerun()
+                                    except Exception as ex_auto_save:
+                                        st.error(f"डेटाबेस राइटिंग एरर: {ex_auto_save}")
+                        else:
+                            st.error("❌ चयन के अंतर्गत कोई भी कर्मी नहीं मिला।")
+                    except Exception as e_engine:
+                        st.error(f"इंजन विफलता: {e_engine}")
+    # =========================================================================
+    # मॉड्यूलर सेक्शन B: स्थानीय थाना यूज़र व्यू (THANA USER VIEW)
+    # =========================================================================
+    else:
+        assigned_thana = THANA_MAPPING.get(st.session_state.user_role, "अज्ञात थाना विंग")
+        st.markdown(f"<h2 style='color:#002147; margin-top:0;'>🛡️ स्थानीय थाना कमाण्ड डेस्क - {assigned_thana}</h2>", unsafe_allow_html=True)
+        
+        thana_tab1, thana_tab2 = st.tabs([
+            "✍️ दैनिक ड्यूटी मैनुअल FEEDING (रजिस्टर विंग)", 
+            "🤖 स्थानीय थाना ऑटो-ड्यूटी एल्गोरिदम"
+        ])
+        
+        # --- थाना टैब 1: मैनुअल फीडिंग फॉर्म ---
+        with thana_tab1:
+            st.markdown(f"#### 📝 {assigned_thana} - हस्तचालित डेटा फीडिंग फॉर्म")
+            conn = get_db_connection()
+            df_th_employees = pd.DataFrame()
+            if conn is not None:
+                try:
+                    cursor = conn.cursor()
+                    cursor.execute("SET NAMES utf8mb4;")
+                    q_th_emp = "SELECT pno_number, emp_name, designation FROM employees WHERE Thana = %s ORDER BY emp_name ASC"
+                    df_th_employees = pd.read_sql(q_th_emp, conn, params=[assigned_thana])
+                    conn.close()
+                except Error as ex_th_e:
+                    st.error(f"थाना स्टाफ फैचिंग त्रुटि: {ex_th_e}")
+                    if conn.is_connected(): conn.close()
+                    
+            if not df_th_employees.empty:
+                df_th_employees['pno_clean'] = df_th_employees['pno_number'].astype(str).str.strip()
+                df_th_employees['label_ui'] = df_th_employees['emp_name'] + " (" + df_th_employees['designation'] + " | PNO: " + df_th_employees['pno_clean'] + ")"
+                
+                ui_to_pno_map = dict(zip(df_th_employees['label_ui'], df_th_employees['pno_clean']))
+                pno_to_data_map = df_th_employees.set_index('pno_clean').to_dict('index')
+                
+                with st.form("th_manual_form_v6"):
+                    # ==============================================================================
+                    # सुधार: कैलेंडर में min_value जोड़कर बैक-डेट (पुरानी तारीखें) लॉक कर दी गई हैं
+                    # ==============================================================================
+                    form_date = st.date_input(
+                        "ड्यूटी की तारीख निर्धारित करें", 
+                        date.today(), 
+                        min_value=date.today(), 
+                        key="th_f_date"
+                    )
+                    
+                    selected_ui_labels = st.multiselect("ड्यूटी हेतु कर्मियों का चयन करें (Bulk Selection)", df_th_employees['label_ui'].tolist(), key="th_f_staff")
+                    
+                    fc1, fc2 = st.columns(2)
+                    with fc1:
+                        form_duty_main = st.selectbox("ड्यूटी/अवकाश की मुख्य कैटेगरी", DUTY_TYPES, key="th_f_main_dt")
+                    with fc2:
+                        form_duty_desc = st.text_input("अतिरिक्त विवरण/टिप्पणी (यदि हो)", "", placeholder="उदा. हथियार नंबर 402 के साथ", key="th_f_desc_dt").strip()
+                        
+                    st.markdown("<br>", unsafe_allow_html=True)
+                    btn_save_manual = st.form_submit_button("💾 ड्यूटी रजिस्टर में लॉक करें")
+                    
+                    if btn_save_manual:
+                        if not selected_ui_labels:
+                            st.error("❌ त्रुटि: कृपया कर्मचारियों का चयन अवश्य करें।")
+                        else:
+                            conn = get_db_connection()
+                            if conn is not None:
+                                try:
+                                    cursor = conn.cursor()
+                                    cursor.execute("SET NAMES utf8mb4;")
+                                    full_duty_string = form_duty_main
+                                    if form_duty_desc:
+                                        full_duty_string += f" - {form_duty_desc}"
+                                        
+                                    inserted_counter = 0
+                                    for ui_item in selected_ui_labels:
+                                        t_pno = ui_to_pno_map[ui_item]
+                                        t_meta = pno_to_data_map[t_pno]
+                                        
+                                        q_insert_m = """
+                                            INSERT INTO duty_allocations (duty_date, pno_number, emp_name, rank_name, thana, duty_details)
+                                            VALUES (%s, %s, %s, %s, %s, %s)
+                                            ON DUPLICATE KEY UPDATE duty_details = %s, thana = %s, emp_name = %s, rank_name = %s
+                                        """
+                                        cursor.execute(q_insert_m, [
+                                            form_date, t_pno, t_meta['emp_name'], t_meta['designation'], 
+                                            assigned_thana, full_duty_string, full_duty_string, 
+                                            assigned_thana, t_meta['emp_name'], t_meta['designation']
+                                        ])
+                                        inserted_counter += 1
+                                        
+                                    conn.commit()
+                                    cursor.close()
+                                    conn.close()
+                                    st.success(f"🎉 सफलता: {inserted_counter} जवानों का ड्यूटी रिकॉर्ड सुरक्षित अपडेट हो गया है।")
+                                    time.sleep(1)
+                                    st.rerun()
+                                except Error as ex_m_db:
+                                    st.error(f"डेटाबेस राइटिंग विफलता: {ex_m_db}")
+                                    if conn.is_connected(): conn.close()
+            else:
+                st.warning("⚠️ रिकॉर्ड नॉट फ़ाउंड: इस थाने का कोई स्टाफ उपलब्ध नहीं है।")
+
+       # --- थाना टैब 2: स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन ---
+        with thana_tab2:
+            st.markdown(f"#### 🤖 {assigned_thana} - लोकल इंटेलिजेंस ऑटो-ड्यूटी आवंटन")
+            local_auto_date = st.date_input(
+    "आवंटन तिथि का चयन करें", 
+    date.today(), 
+    min_value=date.today(), 
+    key="th_auto_date_v6"
+)
+            
+            # ==============================================================================
+            # सुधार भाग 1: थाना स्तर ड्यूटी प्वाइण्ट मैनेजमेंट (UI एवं डेटाबेस इंसर्ट इंजन)
+            # ==============================================================================
+            st.markdown("---")
+            st.markdown("##### ➕ थाना स्तर ड्यूटी प्वाइण्ट मैनेजमेंट")
+            
+            col_input, col_btn = st.columns([3, 1])
+            with col_input:
+                new_point = st.text_input("नया ड्यूटी प्वाइण्ट नाम दर्ज करें", placeholder="उदा०: बैंक सुरक्षा, तिराहा चेकिंग", key="txt_thana_point_v6")
+            with col_btn:
+                st.write("")  # वर्टिकल अलाइनमेंट एलाइन करने के लिए
+                st.write("") 
+                if st.button("💾 सुरक्षित करें", type="secondary", use_container_width=True, key="btn_thana_point_v6"):
+                    if new_point.strip() == "":
+                        st.error("⚠️ कृपया प्वाइण्ट का नाम खाली न छोड़ें!")
+                    else:
+                        conn_pt = get_db_connection()
+                        if conn_pt is not None:
+                            try:
+                                cursor_pt = conn_pt.cursor()
+                                cursor_pt.execute("SET NAMES utf8mb4;")
+                                
+                                # यदि टेबल नहीं बनी होगी तो बैकएंड पर स्वतः बना देगा
+                                cursor_pt.execute("""
+                                    CREATE TABLE IF NOT EXISTS thana_duty_points (
+                                        id INT AUTO_INCREMENT PRIMARY KEY,
+                                        thana_name VARCHAR(100) NOT NULL,
+                                        point_name VARCHAR(255) NOT NULL,
+                                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                                        UNIQUE KEY unique_thana_point (thana_name, point_name)
+                                    );
+                                """)
+                                
+                                q_add_pt = "INSERT IGNORE INTO thana_duty_points (thana_name, point_name) VALUES (%s, %s)"
+                                cursor_pt.execute(q_add_pt, [assigned_thana, new_point.strip()])
+                                conn_pt.commit()
+                                
+                                if cursor_pt.rowcount > 0:
+                                    st.success(f"🎉 '{new_point.strip()}' को सफलतापूर्वक {assigned_thana} क्षेत्र में जोड़ दिया गया है!")
+                                    time.sleep(1.5)
+                                    st.rerun()
+                                else:
+                                    st.warning(f"⚠️ यह प्वाइण्ट पहले से ही {assigned_thana} की लिस्ट में मौजूद है।")
+                            except Exception as e_pt:
+                                st.error(f"डेटाबेस सुरक्षित करने में त्रुटि: {str(e_pt)}")
+                            finally:
+                                cursor_pt.close()
+                                conn_pt.close()
+
+            # ==============================================================================
+            # सुधार भाग 2: डेटाबेस से कस्टम पॉइंट लोड करना एवं ड्रॉपडाउन जनरेट करना
+            # ==============================================================================
+            custom_points = []
+            conn_ld = get_db_connection()
+            if conn_ld is not None:
+                try:
+                    cursor_ld = conn_ld.cursor()
+                    cursor_ld.execute("SET NAMES utf8mb4;")
+                    # जाँच कि टेबल मौजूद है या नहीं ताकि पहली बार में एरर न आए
+                    cursor_ld.execute("""
+                        CREATE TABLE IF NOT EXISTS thana_duty_points (
+                            id INT AUTO_INCREMENT PRIMARY KEY,
+                            thana_name VARCHAR(100) NOT NULL,
+                            point_name VARCHAR(255) NOT NULL,
+                            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                            UNIQUE KEY unique_thana_point (thana_name, point_name)
+                        );
+                    """)
+                    cursor_ld.execute("SELECT point_name FROM thana_duty_points WHERE thana_name = %s ORDER BY point_name ASC", [assigned_thana])
+                    custom_points = [row[0] for row in cursor_ld.fetchall()]
+                except Exception as e_ld:
+                    pass  # बैकएंड पर सुरक्षित हैंडलिंग
+                finally:
+                    cursor_ld.close()
+                    conn_ld.close()
+
+            TOTAL_DROPDOWN_OPTIONS = ["🔄 सभी प्वाइन्ट (ऑटोमेटिक रोटेशन)"] + custom_points
+            
+            selected_point_option = st.selectbox(
+                "📍 ड्यूटी लगाने के लिए प्वाइण्ट चुनें (चयनित प्वाइण्ट पर ही ड्यूटी अलॉट होगी):", 
+                TOTAL_DROPDOWN_OPTIONS, 
+                key="sb_thana_point_select_v6"
+            )
+            
+            if selected_point_option != "🔄 सभी प्वाइन्ट (ऑटोमेटिक रोटेशन)":
+                st.success(f"🎯 विशिष्ट चयन: **{selected_point_option}** (अब नीचे जनरेट होने वाली ड्यूटी इसी प्वाइण्ट पर दर्ज होगी)")
+            
+            st.markdown("---")
+            
+            # ==============================================================================
+            # मूल नफरी इंडिकेटर इंजन (PNO दशमलव और लाइट थीम ग्रिड फिक्स के साथ)
+            # ==============================================================================
+            conn = get_db_connection()
+            if conn is not None:
+                try:
+                    cursor = conn.cursor()
+                    cursor.execute("SET NAMES utf8mb4;")
+                    q_l_all = "SELECT pno_number, emp_name, designation FROM employees WHERE Thana = %s ORDER BY emp_name ASC"
+                    df_l_all = pd.read_sql(q_l_all, conn, params=[assigned_thana])
+                    
+                    q_l_busy = "SELECT pno_number, emp_name, rank_name, duty_details FROM duty_allocations WHERE duty_date = %s AND thana = %s"
+                    df_l_busy = pd.read_sql(q_l_busy, conn, params=[local_auto_date, assigned_thana])
+                    conn.close()
+                    
+                    l_busy_map = dict(zip(df_l_busy['pno_number'].astype(str).str.strip(), df_l_busy['duty_details']))
+                    
+                    if not df_l_all.empty:
+                        # PNO नंबर से दशमलव (.0) हटाकर पूरी तरह से साफ स्ट्रिंग बनाने के लिए मैपिंग
+                        df_l_all['PNO_Clean'] = df_l_all['pno_number'].astype(str).str.strip().apply(lambda x: x.split('.')[0])
+                        l_free_pool = []
+                        l_reserved_pool = []
+                        
+                        for _, r_loc in df_l_all.iterrows():
+                            p_k = r_loc['PNO_Clean']
+                            
+                            # यदि डेटाबेस के व्यस्त मैप में दशमलव के साथ कुंजी हो तो उसका भी मिलान सुनिश्चित करें
+                            p_k_alt = p_k + ".0"
+                            if p_k in l_busy_map:
+                                l_reserved_pool.append({"PNO": p_k, "नाम": r_loc['emp_name'], "पदनाम": r_loc['designation'], "ड्यूटी स्थिति": l_busy_map[p_k]})
+                            elif p_k_alt in l_busy_map:
+                                l_reserved_pool.append({"PNO": p_k, "नाम": r_loc['emp_name'], "पदनाम": r_loc['designation'], "ड्यूटी स्थिति": l_busy_map[p_k_alt]})
+                            else:
+                                l_free_pool.append(r_loc)
+                                
+                        st.markdown(f"📊 **थाना नफरी इंडिकेटर:** कुल कमाण्ड बल: **{len(df_l_all)}** | रिजर्व कर्मी: **{len(l_reserved_pool)}** | उपलब्ध बल: **{len(l_free_pool)}**")
+                        
+                        # --- रिजर्व कर्मियों का बॉक्स अब मास्टर लॉगिन की तरह लाइट थीम ग्रिड दिखाएगा ---
+                        if l_reserved_pool:
+                            st.markdown("<p style='color:#ffc107; font-weight:bold; margin-top:10px;'>⚠️ वर्तमान में अन्य ड्यूटियों/अवकाश पर रिजर्व अधिकारी/कर्मचारी सूची:</p>", unsafe_allow_html=True)
+                            df_res_view = pd.DataFrame(l_reserved_pool)
+                            
+                            # डार्क एलिमेंट हटाकर डिफ़ॉल्ट लाइट थीम रेंडर करने और स्पष्टता के लिए CSS इंजेक्शन
+                            st.markdown("""
+                                <style>
+                                div[data-testid="stDataFrame"] table { background-color: #FFFFFF !important; color: #000000 !important; }
+                                </style>
+                            """, unsafe_allow_html=True)
+                            
+                            # रीसेट इंडेक्स के साथ साफ डेटाफ्रेम डिस्प्ले
+                            st.dataframe(df_res_view.reset_index(drop=True), use_container_width=True)
+                            
+                        th_final_selected_pnos = []
+                        if l_free_pool:
+                            l_grid_cols = st.columns(2)
+                            for l_idx, l_staff in enumerate(l_free_pool):
+                                l_target_col = l_grid_cols[0] if l_idx % 2 == 0 else l_grid_cols[1]
+                                p_code_l = l_staff['PNO_Clean']
+                                with l_target_col:
+                                    chk_l_val = st.checkbox(f"👮 {l_staff['emp_name']} ({l_staff['designation']}) [PNO: {p_code_l}]", value=True, key=f"th_chk_pno_{p_code_l}")
+                                    if chk_l_val: th_final_selected_pnos.append(p_code_l)
+                                        
+                            st.markdown("<hr>", unsafe_allow_html=True)
+                            st.markdown("#### 🎯 स्थानीय थाना स्तर ड्यूटी पॉइंट मैपिंग")
+                            
+                            ltc1, ltc2, ltc3 = st.columns([3, 2, 1])
+                            with ltc1: l_pt_name = st.text_input("स्थानीय पॉइंट का नाम", "", key="th_pt_name_v6")
+                            with ltc2: l_pt_rank = st.selectbox("वांछित पद संवर्ग", sorted(list(df_l_all['designation'].unique())), key="th_pt_rk_v6")
+                            with ltc3: l_pt_count = st.number_input("आवश्यक नफरी", min_value=1, value=1, key="th_pt_cnt_v6")
+                                
+                            if st.button("➕ स्थानीय पॉइंट जोड़ें", key="th_btn_add_pt_v6", use_container_width=True):
+                                if l_pt_name.strip():
+                                    st.session_state.thana_points_list.append({"name": l_pt_name.strip(), "rank": l_pt_rank, "count": int(l_pt_count)})
+                                    st.rerun()
+                                    
+                            if st.session_state.thana_points_list:
+                                st.table(pd.DataFrame(st.session_state.thana_points_list))
+                                if st.button("🗑️ स्थानीय सूची साफ़ करें", key="th_clear_pts_btn_v6", use_container_width=True):
+                                    st.session_state.thana_points_list = []
+                                    st.rerun()                           
+                                    
+                            if st.button(f"⚡ {assigned_thana} ऑटो-ड्यूटी इंजन संचालित करें", type="primary", use_container_width=True):
+                                if not st.session_state.thana_points_list:
+                                    st.error("❌ कृपया ड्यूटी पॉइंट जोड़ें!")
+                                elif not th_final_selected_pnos:
+                                    st.error("❌ कमाण्ड चयन पूल खाली है!")
+                                else:
+                                    try:
+                                        conn = get_db_connection()
+                                        cursor = conn.cursor()
+                                        cursor.execute("SET NAMES utf8mb4;")
+                                        
+                                        df_l_pool = df_l_all[df_l_all['PNO_Clean'].isin(th_final_selected_pnos)].copy()
+                                        df_l_shuffled = df_l_pool.sample(frac=1).reset_index(drop=True)
+                                        
+                                        l_success_counter = 0
+                                        for t_pt in st.session_state.thana_points_list:
+                                            req_rk = t_pt["rank"]
+                                            req_ct = t_pt["count"]
+                                            req_nm = t_pt["name"]
+                                            
+                                            df_l_matched = df_l_shuffled[df_l_shuffled['designation'] == req_rk]
+                                            if len(df_l_matched) >= req_ct:
+                                                df_l_selected = df_l_matched.head(req_ct)
+                                                for _, l_row in df_l_selected.iterrows():
+                                                    q_l_upsert = """
+                                                        INSERT INTO duty_allocations (duty_date, pno_number, emp_name, rank_name, thana, duty_details)
+                                                        VALUES (%s, %s, %s, %s, %s, %s)
+                                                        ON DUPLICATE KEY UPDATE duty_details = %s, thana = %s, emp_name = %s, rank_name = %s
+                                                    """
+                                                    
+                                                    # यहाँ पैरामीटर्स का क्रम आपके मौजूदा टेबल कॉलम्स के अनुसार सटीक है:
+                                                    cursor.execute(q_l_upsert, [
+                                                        # INSERT के लिए:
+                                                        local_auto_date, 
+                                                        l_row['PNO_Clean'], 
+                                                        l_row['emp_name'], 
+                                                        req_rk, 
+                                                        assigned_thana, 
+                                                        req_nm,
+                                                        # UPDATE के लिए (duty_details, thana, emp_name, rank_name):
+                                                        req_nm, 
+                                                        assigned_thana, 
+                                                        l_row['emp_name'], 
+                                                        req_rk
+                                                    ])
+                                                    l_success_counter += 1
+                                                df_l_shuffled = df_l_shuffled[~df_l_shuffled['PNO_Clean'].isin(df_l_selected['PNO_Clean'].tolist())]
+                                            else:
+                                                st.warning(f"⚠️ {req_rk} कम पड़ गए।")
+                                        
+                                        conn.commit()
+                                        cursor.close()
+                                        conn.close()
+                                        st.success(f"🎉 कुल {l_success_counter} कर्मियों की ड्यूटी जनरेट हो गई।")
+                                        st.session_state.thana_points_list = []
+                                        time.sleep(1.5)
+                                        st.rerun()
+                                    except Error as ex_l_engine:
+                                        st.error(f"त्रुटि: {ex_l_engine}")
+                                        if conn.is_connected(): conn.close()
+                        else:
+                            st.warning("⚠️ कोई सिपाही फ्री पूल में उपलब्ध नहीं है।")
+                    else:
+                        st.error("मास्टर डेटा स्थापित नहीं मिला।")
+                except Error as e_th_a:
+                    st.error(f"सिस्टम एरर: {e_th_a}")
