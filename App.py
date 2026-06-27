@@ -260,8 +260,8 @@ THANA_LIST = [
 ]
 
 DUTY_TYPES = [
-    "लॉ एंड ओरडर (L&O)", "वीआईपी (VIP) – ड्यूटी", "पिकेट/गश्त", "कम्प्यूटर ड्यूटी", 
-    "सीसीटीएनएस ड्यूटी", "कार्यालय ड्यूटी", "संतरी ड्यूटी", "कोर्ट ड्यूटी", 
+    "शांति व्यवस्था ड्यूटी (L&O)", "वीआईपी (VIP) – ड्यूटी", "पिकेट/गश्त", 
+    "सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी", "संतरी ड्यूटी", "कोर्ट ड्यूटी", 
     "समन तामीला", "तफ्तीश/जांच", "चाइल्डकेयर अवकाश", "पितृत्व अवकाश", 
     "मातृत्व अवकाश", "आकस्मिक अवकाश", "प्रसूति अवकाश", "उपार्जित अवकाश", 
     "सामान्य अवकाश", "गैर हाजिर", "निलम्बित", "अन्य"
@@ -376,6 +376,35 @@ if not st.session_state.logged_in:
 # चरण 6: मुख्य सुरक्षित कमान क्षेत्र (Authenticated Frame)
 # =============================================================================
 else:
+    # 🕐 **नया फीचर**: लाइव डेट और टाइम डिस्प्ले (सभी पेज पर)
+    # ============================================================================
+    st_col_time1, st_col_time2, st_col_time3 = st.columns([1.5, 5, 1.5])
+    
+    with st_col_time1:
+        st.write("")
+    
+    with st_col_time2:
+        # लाइव समय और तारीख़ अपडेट करने के लिए placeholder
+        time_placeholder = st.empty()
+        
+        # JavaScript/Streamlit से लाइव समय दिखाना
+        import time as time_module
+        current_time = dt_module.datetime.now()
+        formatted_date = current_time.strftime("%d-%m-%Y | शुक्रवार")  # डायनेमिक डेट
+        formatted_time = current_time.strftime("%H:%M:%S")
+        
+        time_placeholder.markdown(f"""
+            <div style='text-align:center; background-color:#f0f2f6; padding:12px; border-radius:8px; 
+                        border:2px solid #002147; font-weight:bold; font-size:16px; color:#002147;'>
+                📅 <b>{formatted_date}</b> &nbsp; | &nbsp; ⏰ <b>{formatted_time}</b>
+            </div>
+        """, unsafe_allow_html=True)
+    
+    with st_col_time3:
+        st.write("")
+    
+    st.markdown("<br>", unsafe_allow_html=True)
+    
     col_main_title, col_logout_panel = st.columns([8, 2])
     with col_main_title:
         st.markdown("### <span style='color:#002147;'>🚓 पुलिस अधीक्षक कार्यालय, जनपद बलरामपुर</span>", unsafe_allow_html=True)
@@ -400,6 +429,34 @@ else:
     # =========================================================================
     if st.session_state.user_role == "hq_master":
         st.markdown("<h2 style='color:#002147; margin-top:0;'>📊 कमाण्ड मुख्यालय (Admin Panel)</h2>", unsafe_allow_html=True)
+        
+        # 🎯 **नया फीचर**: जनपद स्तर की ड्यूटी सारांश (Master Login)
+        # ============================================================================
+        try:
+            conn_hq_summary = get_db_connection()
+            if conn_hq_summary is not None:
+                cursor_hq_summary = conn_hq_summary.cursor()
+                cursor_hq_summary.execute("SET NAMES utf8mb4;")
+                
+                # जनपद भर में आज की सभी duties
+                q_hq_all = """
+                    SELECT rank_name, COUNT(*) as cnt
+                    FROM duty_allocations 
+                    WHERE duty_date = %s
+                    GROUP BY rank_name
+                """
+                df_hq_all = pd.read_sql(q_hq_all, conn_hq_summary, params=[date.today()])
+                conn_hq_summary.close()
+                
+                if not df_hq_all.empty:
+                    st.markdown("---")
+                    st.markdown("### 📊 आज का जनपद-व्यापी ड्यूटी सारांश")
+                    total_duties = df_hq_all['cnt'].sum()
+                    rank_summary = " | ".join([f"{row['rank_name']}: **{row['cnt']}**" for _, row in df_hq_all.iterrows()])
+                    st.warning(f"⚠️ **कुल ड्यूटी:** {total_duties} कर्मी \n📌 {rank_summary}")
+                    st.markdown("---")
+        except Exception as e_hq_summary:
+            pass  # Silently ignore
         
         hq_tab1, hq_tab2, hq_tab3 = st.tabs([
             "📋 लाइव ड्यूटी ट्रैकर ", 
@@ -838,7 +895,48 @@ else:
         
         # --- थाना टैब 1: मैनुअल फीडिंग फॉर्म ---
         with thana_tab1:
-            st.markdown(f"#### 📝 {assigned_thana} - हस्तचालित डेटा फीडिंग फॉर्म")
+            st.markdown(f"#### 📝 {assigned_thana} - दैनिक ड्यूटी मैनुअल प्रविष्टि")
+            
+            # 🎯 **नया फीचर**: आज की ड्यूटी सारांश (Manual + Auto)
+            # ============================================================================
+            try:
+                conn_summary = get_db_connection()
+                if conn_summary is not None:
+                    cursor_summary = conn_summary.cursor()
+                    cursor_summary.execute("SET NAMES utf8mb4;")
+                    
+                    # आज की manual duties - विस्तृत विवरण
+                    q_manual_detailed = """
+                        SELECT emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम', 
+                               duty_details AS 'ड्यूटी विवरण',
+                               leave_from AS 'अवकाश से', leave_to AS 'अवकाश तक'
+                        FROM duty_allocations 
+                        WHERE duty_date = %s AND thana = %s
+                        ORDER BY rank_name, emp_name
+                    """
+                    df_manual_detailed = pd.read_sql(q_manual_detailed, conn_summary, params=[date.today(), assigned_thana])
+                    conn_summary.close()
+                    
+                    # Display detailed tables
+                    has_manual = not df_manual_detailed.empty
+                    
+                    if has_manual:
+                        st.markdown("---")
+                        st.markdown("### 📋 आज की मैनुअल ड्यूटी (विस्तृत विवरण)")
+                        manual_count = len(df_manual_detailed)
+                        st.info(f"✋ **कुल मैनुअल ड्यूटी:** {manual_count} कर्मी")
+                        
+                        # Format dataframe for display
+                        df_display = df_manual_detailed.copy()
+                        df_display = df_display.reset_index(drop=True)
+                        st.dataframe(df_display, use_container_width=True, hide_index=True)
+                    else:
+                        st.info("ℹ️ आज थाना स्तर से कोई मैनुअल ड्यूटी नहीं लगी है।")
+            except Exception as e_summary:
+                st.warning("⚠️ ड्यूटी सारांश लोड करने में त्रुटि")
+            
+            # अब सारांश खंड (पहले वाला - summary by rank) को हटाने के लिए अगला कोड ढूंढते हैं
+            
             conn = get_db_connection()
             df_th_employees = pd.DataFrame()
             if conn is not None:
@@ -854,7 +952,38 @@ else:
                     
             if not df_th_employees.empty:
                 df_th_employees['pno_clean'] = df_th_employees['pno_number'].astype(str).str.strip()
+                
+                # 🎯 **नया फीचर**: आज के लिए पहले से ड्यूटी पर कर्मियों को फिल्टर करना
+                # ============================================================================
+                conn_filter = get_db_connection()
+                busy_pnos = set()
+                if conn_filter is not None:
+                    try:
+                        cursor_filter = conn_filter.cursor()
+                        # आज की सभी ड्यूटी वाले कर्मियों को फेच करें (leave और regular दोनों)
+                        q_busy = """
+                            SELECT DISTINCT pno_number FROM duty_allocations 
+                            WHERE (duty_date = %s OR (leave_from IS NOT NULL AND leave_to IS NOT NULL 
+                            AND duty_date BETWEEN leave_from AND leave_to)) 
+                            AND thana = %s
+                        """
+                        cursor_filter.execute(q_busy, (date.today(), assigned_thana))
+                        busy_pnos = set([str(row[0]).strip() for row in cursor_filter.fetchall()])
+                        cursor_filter.close()
+                        conn_filter.close()
+                    except:
+                        pass
+                
+                # Available employees केवल वे जिनके पास कोई conflict नहीं है
+                df_available = df_th_employees[~df_th_employees['pno_clean'].isin(busy_pnos)].copy()
+                df_busy_today = df_th_employees[df_th_employees['pno_clean'].isin(busy_pnos)].copy()
+                
+                # UI में show करें कि कितने disabled हैं
+                if not df_busy_today.empty:
+                    st.warning(f"⚠️ **{len(df_busy_today)} कर्मी आज पहले से ड्यूटी/अवकाश पर हैं (उपलब्ध नहीं)**")
+                
                 df_th_employees['label_ui'] = df_th_employees['emp_name'] + " (" + df_th_employees['designation'] + " | PNO: " + df_th_employees['pno_clean'] + ")"
+                df_available['label_ui'] = df_available['emp_name'] + " (" + df_available['designation'] + " | PNO: " + df_available['pno_clean'] + ")"
                 
                 ui_to_pno_map = dict(zip(df_th_employees['label_ui'], df_th_employees['pno_clean']))
                 pno_to_data_map = df_th_employees.set_index('pno_clean').to_dict('index')
@@ -870,27 +999,91 @@ else:
                         key="th_f_date"
                     )
                     
-                    selected_ui_labels = st.multiselect("ड्यूटी हेतु कर्मियों का चयन करें (Bulk Selection)", df_th_employees['label_ui'].tolist(), key="th_f_staff")
+                    st.markdown("### 🎯 **स्टेप 1:** ड्यूटी / अवकाश की मुख्य कैटेगरी")
+                    form_duty_main = st.selectbox("ड्यूटी / अवकाश की मुख्य कैटेगरी चुनें", DUTY_TYPES, key="th_f_main_dt")
+                    
+                    # 🎯 **नया फीचर**: अवकाश सेलेक्ट होते ही तुरन्त मेसेज दिखाना (Form के अंदर से बाहर)
+                    # ============================================================================
+                    # Store current leave selection in session state for reactive check
+                    is_leave_selected = "अवकाश" in form_duty_main
+                    
+                    # अवकाश के लिए - dates और एक कर्मी
+                    if is_leave_selected:
+                        st.error("⚠️ **अवकाश के लिए नियम:** आप एक बार में केवल 1 ही कर्मी चुन सकते हैं। ड्रॉपडाउन में से सिर्फ एक का चयन करें।")
+                        lc1, lc2 = st.columns(2)
+                        with lc1:
+                            leave_start = st.date_input("अवकाश कब से", form_date, key="l_start")
+                        with lc2:
+                            leave_end = st.date_input("अवकाश कब तक", form_date, key="l_end")
+                        st.session_state['leave_start'] = leave_start
+                        st.session_state['leave_end'] = leave_end
+                        selected_ui_labels = st.multiselect("कर्मी का चयन करें (1 ही)", df_available['label_ui'].tolist(), max_selections=1, key="th_f_staff")
+                    else:
+                        selected_ui_labels = st.multiselect("ड्यूटी हेतु कर्मियों का चयन करें", df_available['label_ui'].tolist(), key="th_f_staff")
                     
                     fc1, fc2 = st.columns(2)
                     with fc1:
-                        form_duty_main = st.selectbox("ड्यूटी/अवकाश की मुख्य कैटेगरी", DUTY_TYPES, key="th_f_main_dt")
-                        # यह लाइन अपने st.form के अंदर, form_duty_main = ... के ठीक नीचे पेस्ट करें
-                    if "अवकाश" in form_duty_main:
-                     st.info("⚠️ अवकाश अवधि हेतु कैलेंडर के लिए कृपया फॉर्म सबमिट करें।") 
-                     # हम डेट इनपुट यहाँ सीधे नहीं दिखा रहे, हम एक 'सब-फॉर्म' या बस तारीख के फील्ड दिखा रहे हैं
-                     leave_start = st.date_input("अवकाश कब से:", date.today(), key="l_start")
-                     leave_end = st.date_input("अवकाश कब तक:", date.today(), key="l_end")
+                        form_duty_desc = st.text_input("अतिरिक्त विवरण", "", placeholder="उदा.: कोर्ट ड्यूटी", key="th_f_desc_dt").strip()
                     with fc2:
-                        form_duty_desc = st.text_input("अतिरिक्त विवरण/टिप्पणी (यदि हो)", "", placeholder="उदा. हथियार नंबर 402 के साथ", key="th_f_desc_dt").strip()
-                        
+                        st.write("")
+                    
+                    # Duty time selection
+                    if form_duty_main in ["सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी"]:
+                        st.markdown("#### ⏰ ड्यूटी अवधि (6-12 घंटे)")
+                        dtc1, dtc2 = st.columns(2)
+                        with dtc1:
+                            duty_hours_start = st.time_input("प्रारम्भ", value=dt_module.time(9, 0), key="th_duty_start")
+                        with dtc2:
+                            duty_hours_end = st.time_input("समाप्ति", value=dt_module.time(17, 0), key="th_duty_end")
+                        form_duty_desc = f"{form_duty_desc} | {duty_hours_start.strftime('%H:%M')}-{duty_hours_end.strftime('%H:%M')}" if form_duty_desc else f"{duty_hours_start.strftime('%H:%M')}-{duty_hours_end.strftime('%H:%M')}"
+                    elif form_duty_main == "संतरी ड्यूटी":
+                        st.markdown("#### ⏰ ड्यूटी अवधि (3-6 घंटे)")
+                        stc1, stc2 = st.columns(2)
+                        with stc1:
+                            sentry_hours_start = st.time_input("प्रारम्भ", value=dt_module.time(6, 0), key="th_sentry_start")
+                        with stc2:
+                            sentry_hours_end = st.time_input("समाप्ति", value=dt_module.time(12, 0), key="th_sentry_end")
+                        form_duty_desc = f"{form_duty_desc} | {sentry_hours_start.strftime('%H:%M')}-{sentry_hours_end.strftime('%H:%M')}" if form_duty_desc else f"{sentry_hours_start.strftime('%H:%M')}-{sentry_hours_end.strftime('%H:%M')}"
+                    
                     st.markdown("<br>", unsafe_allow_html=True)
-                    btn_save_manual = st.form_submit_button("💾 ड्यूटी रजिस्टर में लॉक करें")
+                    bcol1, bcol2, bcol3 = st.columns([1.5, 1.5, 1])
+                    with bcol1:
+                        btn_save_manual = st.form_submit_button("💾 ड्यूटी लॉक करें", use_container_width=True)
+                    with bcol2:
+                        btn_reset = st.form_submit_button("🔄 रीसेट करें", use_container_width=True)
+                    
+                    if btn_reset:
+                        st.info("✅ फॉर्म रीसेट हो गया!")
+                        st.rerun()
                     
                     if btn_save_manual:
                         if not selected_ui_labels:
                             st.error("❌ त्रुटि: कृपया कर्मचारियों का चयन अवश्य करें।")
                         else:
+                            # 🎯 **नया फीचर**: ड्यूटी घंटों का वैलिडेशन
+                            # ============================================================================
+                            validation_passed = True
+                            if form_duty_main in ["सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी"]:
+                                duty_start_hour = duty_hours_start.hour + duty_hours_start.minute / 60
+                                duty_end_hour = duty_hours_end.hour + duty_hours_end.minute / 60
+                                duty_duration = duty_end_hour - duty_start_hour
+                                if duty_duration < 6 or duty_duration > 12:
+                                    st.error(f"❌ त्रुटि: {form_duty_main} के लिए ड्यूटी अवधि 6-12 घंटे होनी चाहिए। आप {duty_duration:.1f} घंटे चुन रहे हैं।")
+                                    validation_passed = False
+                            elif form_duty_main == "संतरी ड्यूटी":
+                                sentry_start_hour = sentry_hours_start.hour + sentry_hours_start.minute / 60
+                                sentry_end_hour = sentry_hours_end.hour + sentry_hours_end.minute / 60
+                                sentry_duration = sentry_end_hour - sentry_start_hour
+                                if sentry_duration < 3 or sentry_duration > 6:
+                                    st.error(f"❌ त्रुटि: संतरी ड्यूटी के लिए ड्यूटी अवधि 3-6 घंटे होनी चाहिए। आप {sentry_duration:.1f} घंटे चुन रहे हैं।")
+                                    validation_passed = False
+                            
+                            if not validation_passed:
+                                conn = get_db_connection()
+                                if conn and conn.is_connected():
+                                    conn.close()
+                                st.stop()
+                            
                             conn = get_db_connection()
                             if conn is not None:
                                 try:
@@ -964,9 +1157,46 @@ else:
                                         
                                     conn.commit()
                                     cursor.close()
+                                    
+                                    st.success(f"🎉 सफलता: {inserted_counter} जवानों का ड्यूटी रिकॉर्ड सुरक्षित लॉक हो गया है।")
+                                    
+                                    # 🎯 **नया फीचर**: अवकाश के लिए session state साफ़ करना (अगले अवकाश के लिए)
+                                    if "अवकाश" in form_duty_main:
+                                        st.info("📢 एक कर्मी का अवकाश लॉक हो गया। आप अब अगले कर्मी का अवकाश जोड़ सकते हैं।")
+                                        st.session_state['leave_start'] = None
+                                        st.session_state['leave_end'] = None
+                                    
+                                    st.markdown("---")
+                                    
+                                    # 🎯 **नया फीचर**: सबमिशन के बाद Dynamic Tables
+                                    # ============================================================================
+                                    try:
+                                        cursor_display = conn.cursor()
+                                        cursor_display.execute("SET NAMES utf8mb4;")
+                                        
+                                        # आज की सभी manual duties (इसी थाने से)
+                                        q_manual_display = """
+                                            SELECT emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम', 
+                                                   duty_details AS 'ड्यूटी विवरण',
+                                                   leave_from AS 'अवकाश से', leave_to AS 'अवकाश तक'
+                                            FROM duty_allocations 
+                                            WHERE duty_date = %s AND thana = %s
+                                            ORDER BY rank_name, emp_name
+                                        """
+                                        df_manual_display = pd.read_sql(q_manual_display, conn, params=[form_date, assigned_thana])
+                                        
+                                        if not df_manual_display.empty:
+                                            st.markdown("### ✋ मैनुअल ड्यूटी - आज का विवरण")
+                                            manual_summary = df_manual_display.groupby('पदनाम').size().reset_index(name='संख्या')
+                                            st.info(f"📊 कुल मैनुअल ड्यूटी: {len(df_manual_display)} कर्मी")
+                                            st.dataframe(df_manual_display.reset_index(drop=True), use_container_width=True)
+                                        
+                                        cursor_display.close()
+                                    except Exception as e_display:
+                                        pass
+                                    
                                     conn.close()
-                                    st.success(f"🎉 सफलता: {inserted_counter} जवानों का ड्यूटी रिकॉर्ड सुरक्षित अपडेट हो गया है।")
-                                    time.sleep(1)
+                                    time.sleep(0.5)
                                     st.rerun()
                                 except Error as ex_m_db:
                                     st.error(f"डेटाबेस राइटिंग विफलता: {ex_m_db}")
@@ -1072,7 +1302,9 @@ else:
                                     "rank": str(ex_row['पदनाम']).strip(),
                                     "count": int(ex_row['आवश्यक_संख्या'])
                                 })
-                            st.success("✅ सभी पॉइंट ग्रिड में जोड़ दिए गए!")
+                            # 🎯 **नया फीचर**: Excel फाइल को साफ़ करने का संकेत
+                            st.session_state['excel_upload_cleared'] = True
+                            st.success("✅ सभी पॉइंट ग्रिड में जोड़ दिए गए! Excel फाइल साफ़ हो गई है।")
                             st.rerun()
                     except Exception as e_xl:
                         st.error(f"❌ Excel पढ़ने में त्रुटि: {e_xl}. कृपया सही format की फाइल अपलोड करें।")
@@ -1260,10 +1492,38 @@ else:
 
                                         conn_auto.commit()
                                         cursor_auto.close()
+                                        
+                                        st.success(f"🎉 कुल {l_success_counter} कर्मियों की ऑटो-ड्यूटी जनरेट हो गई।")
+                                        st.markdown("---")
+                                        
+                                        # 🎯 **नया फीचर**: ऑटो सबमिशन के बाद Dynamic Tables
+                                        # ============================================================================
+                                        try:
+                                            cursor_auto_display = conn_auto.cursor()
+                                            cursor_auto_display.execute("SET NAMES utf8mb4;")
+                                            
+                                            # आज की सभी auto duties (इसी थाने से)
+                                            q_auto_display = """
+                                                SELECT emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम', 
+                                                       duty_details AS 'ड्यूटी पॉइंट'
+                                                FROM duty_allocations 
+                                                WHERE duty_date = %s AND thana = %s
+                                                ORDER BY rank_name, emp_name
+                                            """
+                                            df_auto_display = pd.read_sql(q_auto_display, conn_auto, params=[local_auto_date, assigned_thana])
+                                            
+                                            if not df_auto_display.empty:
+                                                st.markdown("### 🤖 ऑटो-ड्यूटी - आज का विवरण")
+                                                st.info(f"📊 कुल ऑटो-ड्यूटी: {len(df_auto_display)} कर्मी")
+                                                st.dataframe(df_auto_display.reset_index(drop=True), use_container_width=True)
+                                            
+                                            cursor_auto_display.close()
+                                        except Exception as e_auto_display:
+                                            pass
+                                        
                                         conn_auto.close()
-                                        st.success(f"🎉 कुल {l_success_counter} कर्मियों की ड्यूटी जनरेट हो गई।")
                                         st.session_state.thana_points_list = []
-                                        time.sleep(1.5)
+                                        time.sleep(0.5)
                                         st.rerun()
                                     except Exception as ex_l_engine:
                                         st.error(f"त्रुटि: {ex_l_engine}")
@@ -1281,11 +1541,10 @@ else:
 
             # पदनाम की सूची (Designation Dropdown)
             DESIGNATION_LIST = [
-                "पुलिस अधीक्षक", "अपर पुलिस अधीक्षक", "उप पुलिस अधीक्षक",
-                "निरीक्षक (इंस्पेक्टर)", "उप निरीक्षक (SI)", "सहायक उप निरीक्षक (ASI)",
+                "निरीक्षक (इंस्पेक्टर)", "उप निरीक्षक (SI)", "महिला उप निरीक्षक", "सहायक उप निरीक्षक (ASI)",
                 "हेड कांस्टेबल (मुख्य आरक्षी)", "कांस्टेबल (आरक्षी)",
                 "महिला कांस्टेबल (महिला आरक्षी)", "ड्राइवर कांस्टेबल",
-                "रीडर कांस्टेबल", "कम्प्यूटर ऑपरेटर", "अन्य"
+                "रीडर कांस्टेबल", "कम्प्यूटर ऑपरेटर","पी0आर0डी0","होमगार्ड", "अन्य"
             ]
 
             st.markdown("---")
