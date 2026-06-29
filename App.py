@@ -1,7 +1,3 @@
-# =============================================================================
-# परियोजना: जिला पुलिस दैनिक ड्यूटी प्रबन्धन पोर्टल (बलरामपुर पुलिस)
-import os
-import sys
 import time
 import warnings
 import datetime as dt_module
@@ -23,6 +19,14 @@ def toggle_all_selection():
     for key in st.session_state.keys():
         if key.startswith("th_chk_pno_"):
             st.session_state[key] = st.session_state.select_all_state
+
+# ✅ FIX 1: PNO normalize — "231091828.0" → "231091828"
+def norm_pno(v):
+    s = str(v).strip()
+    try:
+        return str(int(float(s)))
+    except Exception:
+        return s
 
 # =============================================================================
 # चरण 1: पोर्टल पेज कॉन्फ़िगरेशन
@@ -88,6 +92,23 @@ st.markdown("""
         padding: 15px;
         text-align: center;
         margin-bottom: 10px;
+    }
+    /* ✅ FIX: available counter style */
+    .available-counter {
+        background: linear-gradient(135deg, #002147 0%, #004080 100%);
+        color: #ffffff !important;
+        border-radius: 10px;
+        padding: 14px 20px;
+        margin: 10px 0 14px 0;
+        font-size: 17px;
+        font-weight: bold;
+        text-align: center;
+        border: 2px solid #001030;
+        box-shadow: 0 2px 8px rgba(0,33,71,0.15);
+    }
+    .available-counter span {
+        color: #FFD700 !important;
+        font-size: 22px;
     }
     .stTabs [data-baseweb="tab-list"] {
         background-color: transparent !important;
@@ -185,7 +206,33 @@ def check_and_initialize_database():
             conn.close()
         return False
 
+# ✅ FIX 2: DB में पुराने "231091828.0" PNO को एक बार fix करें
+def fix_pno_float_format():
+    conn = get_db_connection()
+    if conn is None:
+        return
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SET NAMES utf8mb4;")
+        cursor.execute("""
+            UPDATE duty_allocations
+            SET pno_number = REGEXP_REPLACE(pno_number, '\\.0$', '')
+            WHERE pno_number REGEXP '\\.0$'
+        """)
+        cursor.execute("""
+            UPDATE employees
+            SET pno_number = REGEXP_REPLACE(pno_number, '\\.0$', '')
+            WHERE pno_number REGEXP '\\.0$'
+        """)
+        conn.commit()
+        cursor.close()
+        conn.close()
+    except Exception:
+        if conn and conn.is_connected():
+            conn.close()
+
 check_and_initialize_database()
+fix_pno_float_format()
 
 # =============================================================================
 # चरण 3: मास्टर डेटा सूचियाँ
@@ -278,9 +325,11 @@ if "live_report_df" not in st.session_state:
 if "live_report_metrics" not in st.session_state:
     st.session_state.live_report_metrics = {}
 # ✅ FIX: multiselect key counter — हर सफल save के बाद +1
-# इससे widget हर बार fresh/empty हो जाएगी
 if "multiselect_key_counter" not in st.session_state:
     st.session_state.multiselect_key_counter = 0
+# ✅ FIX: Tab1 में selected date track करने के लिए
+if "tab1_last_date" not in st.session_state:
+    st.session_state.tab1_last_date = None
 
 # =============================================================================
 # चरण 5: Login
@@ -318,23 +367,44 @@ else:
     st_col_time1, st_col_time2, st_col_time3 = st.columns([1.5, 5, 1.5])
 
     with st_col_time2:
-        time_placeholder = st.empty()
-        import time as time_module
-        current_time = dt_module.datetime.now()
-        formatted_date = current_time.strftime("%d-%m-%Y | %A")
-        formatted_time = current_time.strftime("%H:%M:%S")
-        time_placeholder.markdown(f"""
-            <div style='text-align:center; background-color:#f0f2f6; padding:12px; border-radius:8px;
-                        border:2px solid #002147; font-weight:bold; font-size:16px; color:#002147;'>
-                📅 <b>{formatted_date}</b> &nbsp; | &nbsp; ⏰ लॉगिन समय <b>{formatted_time}</b>
+        # ✅ FIX 3: 100% JavaScript — browser का local date+time, हर सेकेंड live
+        st.markdown("""
+            <div id="live-clock-bar" style='text-align:center; background-color:#f0f2f6; padding:12px;
+                        border-radius:8px; border:2px solid #002147; font-weight:bold;
+                        font-size:16px; color:#002147;'>
+                <span id="live-clock-date" style="color:#002147;">...</span>
+                &nbsp;|&nbsp;
+                ⏰ &nbsp;<span id="live-clock-time" style="color:#002147; font-weight:bold; font-size:18px;">00:00:00</span>
             </div>
+            <script>
+                (function() {
+                    var hindiDays = ['रविवार','सोमवार','मंगलवार','बुधवार','गुरुवार','शुक्रवार','शनिवार'];
+                    function padZ(n) { return n < 10 ? '0' + n : '' + n; }
+                    function tick() {
+                        var now  = new Date();
+                        var dd   = padZ(now.getDate());
+                        var mm   = padZ(now.getMonth() + 1);
+                        var yyyy = now.getFullYear();
+                        var day  = hindiDays[now.getDay()];
+                        var hh   = padZ(now.getHours());
+                        var mi   = padZ(now.getMinutes());
+                        var ss   = padZ(now.getSeconds());
+                        var dateEl = document.getElementById('live-clock-date');
+                        var timeEl = document.getElementById('live-clock-time');
+                        if (dateEl) dateEl.innerHTML = '📅 <b>' + dd + '-' + mm + '-' + yyyy + ' | ' + day + '</b>';
+                        if (timeEl) timeEl.textContent = hh + ':' + mi + ':' + ss;
+                        setTimeout(tick, 1000);
+                    }
+                    tick();
+                })();
+            </script>
         """, unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
 
     col_main_title, col_logout_panel = st.columns([8, 2])
     with col_main_title:
-        st.markdown("### <span style='color:#002147;'>🚓 पुलिस अधीक्षक कार्यालय, जनपद बलरामपुर</span>", unsafe_allow_html=True)
+        st.markdown("### <span style='color:#002147;'>🚓बलरामपुर पुलिस ड्यूटी पोर्टल यू0पी0</span>", unsafe_allow_html=True)
     with col_logout_panel:
         if st.button("🔒 लॉगआउट", use_container_width=True):
             st.session_state.logged_in = False
@@ -346,6 +416,7 @@ else:
             st.session_state.thana_points_list = []
             st.session_state.master_review_active = False
             st.session_state.multiselect_key_counter = 0
+            st.session_state.tab1_last_date = None
             st.success("सत्र समाप्त कर दिया गया है।")
             time.sleep(0.5)
             st.rerun()
@@ -549,8 +620,8 @@ else:
                 else:
                     df_master_view = st.session_state.search_results_df
                     if st.session_state.executed_thana_search == "जनपद के सभी थाने" and not src_pno and not src_name:
-                        st.markdown("### 📊 जनपद बलरामपुर - थानावार एवं पदवार नफरी वर्गीकरण मैट्रिक्स")
-                        crosstab_df = pd.crosstab(df_master_view['थाना'], df_master_view['पदनाम'], margins=True, margins_name='कुल कमाण्ड नफरी')
+                        st.markdown("### 📊 जनपद बलरामपुर - थानावार एवं पदवार कर्मी वर्गीकरण मैट्रिक्स")
+                        crosstab_df = pd.crosstab(df_master_view['थाना'], df_master_view['पदनाम'], margins=True, margins_name='कुल बल / कर्मी')
                         st.dataframe(crosstab_df, use_container_width=True)
                         st.markdown("<hr style='border-top: 1px dashed #002147;'>", unsafe_allow_html=True)
                         st.markdown("#### 👮 मास्टर सूची (समस्त थाना विवरण)")
@@ -759,7 +830,7 @@ else:
     # =========================================================================
     else:
         assigned_thana = THANA_MAPPING.get(st.session_state.user_role, "अज्ञात थाना विंग")
-        st.markdown(f"<h1 style='color:#002147; margin-top:0;'>🛡️ स्थानीय थाना कमाण्ड डेस्क - {assigned_thana}</h1>", unsafe_allow_html=True)
+        st.markdown(f"<h1 style='color:#002147; margin-top:0;'>🛡️ थाना  - {assigned_thana}</h1>", unsafe_allow_html=True)
 
         thana_tab1, thana_tab2, thana_tab3 = st.tabs([
             "✍️ दैनिक ड्यूटी मैनुअल FEEDING (रजिस्टर विंग)",
@@ -773,75 +844,6 @@ else:
         with thana_tab1:
             st.markdown(f"#### 📝 {assigned_thana} - दैनिक ड्यूटी मैनुअल प्रविष्टि")
 
-            # आज की लाइव ड्यूटी स्थिति
-            try:
-                conn_top = get_db_connection()
-                if conn_top is not None:
-                    thana_custom_pts = set()
-                    try:
-                        cursor_top = conn_top.cursor()
-                        cursor_top.execute("SET NAMES utf8mb4;")
-                        cursor_top.execute(
-                            "SELECT LOWER(TRIM(point_name)) FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) = LOWER(TRIM(%s))",
-                            [assigned_thana]
-                        )
-                        thana_custom_pts = set([r[0] for r in cursor_top.fetchall()])
-                        cursor_top.close()
-                    except Exception:
-                        pass
-
-                    q_today_all = """
-                        SELECT emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
-                               duty_details AS 'ड्यूटी विवरण',
-                               leave_from AS 'अवकाश से', leave_to AS 'अवकाश तक'
-                        FROM duty_allocations
-                        WHERE duty_date = %s AND thana = %s
-                        ORDER BY rank_name, emp_name
-                    """
-                    df_today_all = pd.read_sql(q_today_all, conn_top, params=[date.today(), assigned_thana])
-                    conn_top.close()
-
-                    st.markdown("---")
-                    st.markdown("### 📊 आज की ड्यूटी स्थिति (लाइव)")
-
-                    if df_today_all.empty:
-                        st.info("ℹ️ आज थाना स्तर से कोई ड्यूटी नहीं लगी है।")
-                    else:
-                        auto_rows = []
-                        manual_rows = []
-                        for _, row in df_today_all.iterrows():
-                            d_str = str(row.get('ड्यूटी विवरण', '')).strip().lower()
-                            if d_str in thana_custom_pts or any(
-                                kw in d_str for kw in ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
-                            ):
-                                auto_rows.append(row)
-                            else:
-                                manual_rows.append(row)
-
-                        if manual_rows:
-                            df_manual_show = pd.DataFrame(manual_rows).reset_index(drop=True)
-                            st.markdown(f"**✋ मैनुअल ड्यूटी — कुल: {len(manual_rows)} कर्मी**")
-                            st.dataframe(df_manual_show, use_container_width=True, hide_index=True)
-                        else:
-                            st.info("✋ आज कोई मैनुअल ड्यूटी नहीं लगी है।")
-
-                        st.markdown("<br>", unsafe_allow_html=True)
-
-                        if auto_rows:
-                            df_auto_show = pd.DataFrame(auto_rows).reset_index(drop=True)
-                            st.markdown(f"**🤖 ऑटो-ड्यूटी — कुल: {len(auto_rows)} कर्मी**")
-                            st.dataframe(df_auto_show, use_container_width=True, hide_index=True)
-                        else:
-                            st.info("🤖 आज कोई ऑटो-ड्यूटी नहीं लगी है।")
-
-                    st.markdown("---")
-            except Exception as e_top:
-                st.warning(f"⚠️ ड्यूटी स्थिति लोड में त्रुटि: {e_top}")
-
-            # ------------------------------------------------------------------
-            # ✅ FIX 1: form_date और duty_main — FORM के बाहर
-            # date बदलते ही busy_pnos तुरंत refresh होगी
-            # ------------------------------------------------------------------
             st.markdown("### 🎯 ड्यूटी तारीख एवं कैटेगरी चुनें")
             fd_col1, fd_col2 = st.columns(2)
             with fd_col1:
@@ -858,13 +860,15 @@ else:
                     key="th_f_main_dt_outer"
                 )
 
+            # ✅ FIX: date बदले तो multiselect key reset — dropdown auto-fresh
+            if st.session_state.tab1_last_date != str(form_date):
+                st.session_state.tab1_last_date = str(form_date)
+                st.session_state.multiselect_key_counter += 1
+
             is_leave_selected = "अवकाश" in form_duty_main
             if is_leave_selected:
                 st.error("⚠️ **अवकाश नियम:** आप एक बार में केवल 1 ही कर्मी का चयन कर सकते हैं।")
 
-            # ------------------------------------------------------------------
-            # कर्मी डेटा लोड
-            # ------------------------------------------------------------------
             conn = get_db_connection()
             df_th_employees = pd.DataFrame()
             if conn is not None:
@@ -879,10 +883,10 @@ else:
                     if conn.is_connected(): conn.close()
 
             if not df_th_employees.empty:
-                df_th_employees['pno_clean'] = df_th_employees['pno_number'].astype(str).str.strip()
+                # ✅ FIX 4: norm_pno से "231091828.0" → "231091828"
+                df_th_employees['pno_clean'] = df_th_employees['pno_number'].apply(norm_pno)
 
-                # ✅ FIX 2: busy_pnos — form_date specific, DB से fresh fetch
-                # duty_date exact match OR leave range दोनों check
+                # ✅ FIX 5: busy_pnos — DB से fresh, norm_pno से normalize
                 conn_filter = get_db_connection()
                 busy_pnos = set()
                 busy_duty_map = {}
@@ -905,7 +909,8 @@ else:
                         """
                         cursor_filter.execute(q_busy, (assigned_thana, form_date, form_date))
                         for row in cursor_filter.fetchall():
-                            pno_k = str(row[0]).strip()
+                            # ✅ FIX: DB PNO को भी normalize करें
+                            pno_k = norm_pno(row[0])
                             busy_pnos.add(pno_k)
                             busy_duty_map[pno_k] = row[1]
                         cursor_filter.close()
@@ -913,26 +918,37 @@ else:
                     except Exception:
                         pass
 
-                # ✅ FIX 3: df_available — उस date पर सिर्फ free कर्मी
+                # ✅ FIX 6: normalized PNO से compare — मिस्मैच नहीं होगा
                 df_available = df_th_employees[~df_th_employees['pno_clean'].isin(busy_pnos)].copy()
                 df_busy_today = df_th_employees[df_th_employees['pno_clean'].isin(busy_pnos)].copy()
 
-                # Busy कर्मी — warning table में दिखाएं
+                total_employees = len(df_th_employees)
+                available_count = len(df_available)
+                busy_count = len(df_busy_today)
+
+                # ✅ FIX 7: Live counter — multiselect के ऊपर
+                st.markdown(f"""
+                    <div class="available-counter">
+                        👮 कुल पंजीकृत कर्मी: <span>{total_employees}</span> &nbsp;|&nbsp;
+                        ✅ ड्यूटी हेतु उपलब्ध: <span>{available_count}</span> &nbsp;|&nbsp;
+                        🔴 पहले से व्यस्त / अवकाश पर: <span>{busy_count}</span>
+                        &nbsp; (तारीख: {form_date.strftime('%d-%m-%Y')})
+                    </div>
+                """, unsafe_allow_html=True)
+
+                # Busy कर्मी — collapsible expander में
                 if not df_busy_today.empty:
-                    st.warning(
-                        f"⚠️ **{len(df_busy_today)} कर्मी {form_date.strftime('%d-%m-%Y')} को पहले से ड्यूटी/अवकाश पर हैं "
-                        f"(ये ड्रॉपडाउन में नहीं दिखेंगे):**"
-                    )
-                    busy_display_rows = []
-                    for _, br in df_busy_today.iterrows():
-                        pno_k = br['pno_clean']
-                        busy_display_rows.append({
-                            "नाम": br['emp_name'],
-                            "पदनाम": br['designation'],
-                            "PNO": pno_k,
-                            "आवंटित ड्यूटी": busy_duty_map.get(pno_k, "अवकाश / अन्य ड्यूटी")
-                        })
-                    st.dataframe(pd.DataFrame(busy_display_rows), use_container_width=True, hide_index=True)
+                    with st.expander(f"🔴 {busy_count} कर्मी {form_date.strftime('%d-%m-%Y')} को पहले से व्यस्त हैं (क्लिक करें)", expanded=False):
+                        busy_display_rows = []
+                        for _, br in df_busy_today.iterrows():
+                            pno_k = br['pno_clean']
+                            busy_display_rows.append({
+                                "नाम": br['emp_name'],
+                                "पदनाम": br['designation'],
+                                "PNO": pno_k,
+                                "आवंटित ड्यूटी": busy_duty_map.get(pno_k, "अवकाश / अन्य ड्यूटी")
+                            })
+                        st.dataframe(pd.DataFrame(busy_display_rows), use_container_width=True, hide_index=True)
 
                 # Label maps — सिर्फ available के लिए
                 df_th_employees['label_ui'] = (
@@ -947,21 +963,21 @@ else:
                 )
 
                 ui_to_pno_map = dict(zip(df_th_employees['label_ui'], df_th_employees['pno_clean']))
+                ui_to_pno_map_avail = dict(zip(df_available['label_ui'], df_available['pno_clean']))
                 pno_to_data_map = df_th_employees.set_index('pno_clean').to_dict('index')
 
-                # ✅ FIX 4: multiselect key — dynamic counter से
-                # हर successful save पर counter++ → widget completely fresh/empty
+                # ✅ FIX 8: multiselect key — counter से, save पर ++
                 ms_key = f"th_f_staff_{st.session_state.multiselect_key_counter}"
 
-                # ------------------------------------------------------------------
-                # FORM
-                # ------------------------------------------------------------------
                 with st.form("th_manual_form_v6"):
-                    st.info(
-                        f"📅 ड्यूटी तारीख: **{form_date.strftime('%d-%m-%Y')}** | "
-                        f"कैटेगरी: **{form_duty_main}** | "
-                        f"उपलब्ध कर्मी: **{len(df_available)}**"
-                    )
+                    if available_count == 0:
+                        st.warning(f"⚠️ {form_date.strftime('%d-%m-%Y')} को इस थाने के सभी कर्मियों की ड्यूटी / अवकाश पहले से लग चुका है।")
+                    else:
+                        st.info(
+                            f"📅 ड्यूटी तारीख: **{form_date.strftime('%d-%m-%Y')}** | "
+                            f"कैटेगरी: **{form_duty_main}** | "
+                            f"✅ **{available_count} कर्मी उपलब्ध हैं**"
+                        )
 
                     if is_leave_selected:
                         lc1, lc2 = st.columns(2)
@@ -972,19 +988,21 @@ else:
                         st.session_state['leave_start'] = leave_start
                         st.session_state['leave_end'] = leave_end
 
-                        # ✅ FIX: multiselect में सिर्फ df_available + dynamic key
+                        # ✅ सिर्फ df_available में से चुनें + dynamic key
                         selected_ui_labels = st.multiselect(
-                            f"कर्मी का चयन करें (केवल 1) — उपलब्ध: {len(df_available)}",
+                            f"कर्मी का चयन करें (केवल 1) — उपलब्ध: {available_count} कर्मी",
                             df_available['label_ui'].tolist(),
                             max_selections=1,
-                            key=ms_key
+                            key=ms_key,
+                            placeholder="यहाँ क्लिक करें और कर्मी खोजें..."
                         )
                     else:
-                        # ✅ FIX: multiselect में सिर्फ df_available + dynamic key
+                        # ✅ सिर्फ df_available में से चुनें + dynamic key
                         selected_ui_labels = st.multiselect(
-                            f"ड्यूटी हेतु कर्मी चुनें — उपलब्ध: {len(df_available)}",
+                            f"ड्यूटी हेतु कर्मी चुनें — उपलब्ध: {available_count} कर्मी",
                             df_available['label_ui'].tolist(),
-                            key=ms_key
+                            key=ms_key,
+                            placeholder="यहाँ क्लिक करें और कर्मी खोजें..."
                         )
 
                     fc1, fc2 = st.columns(2)
@@ -1030,6 +1048,7 @@ else:
                         btn_reset = st.form_submit_button("🔄 रीसेट करें", use_container_width=True)
 
                     if btn_reset:
+                        st.session_state.multiselect_key_counter += 1
                         st.info("✅ फॉर्म रीसेट हो गया!")
                         st.rerun()
 
@@ -1073,11 +1092,15 @@ else:
 
                                         conflict_found = False
                                         for ui_item in selected_ui_labels:
-                                            t_pno = ui_to_pno_map[ui_item]
-                                            cursor.execute(
-                                                "SELECT emp_name FROM duty_allocations WHERE pno_number = %s AND duty_date BETWEEN %s AND %s",
-                                                (t_pno, l_start, l_end)
-                                            )
+                                            t_pno = ui_to_pno_map.get(ui_item) or ui_to_pno_map_avail.get(ui_item)
+                                            if not t_pno:
+                                                continue
+                                            # ✅ normalized और .0 दोनों format check
+                                            cursor.execute("""
+                                                SELECT emp_name FROM duty_allocations
+                                                WHERE (pno_number = %s OR pno_number = %s)
+                                                AND duty_date BETWEEN %s AND %s
+                                            """, (t_pno, t_pno + '.0', l_start, l_end))
                                             if cursor.fetchone():
                                                 st.error(f"❌ कर्मी (PNO: {t_pno}) इस अवधि में पहले से ड्यूटी पर है!")
                                                 conflict_found = True
@@ -1089,7 +1112,9 @@ else:
                                             lt = l_end if "अवकाश" in form_duty_main else None
 
                                             for ui_item in selected_ui_labels:
-                                                t_pno = ui_to_pno_map[ui_item]
+                                                t_pno = ui_to_pno_map.get(ui_item) or ui_to_pno_map_avail.get(ui_item)
+                                                if not t_pno:
+                                                    continue
                                                 t_meta = pno_to_data_map[t_pno]
 
                                                 if lf and lt:
@@ -1142,14 +1167,78 @@ else:
                                                 st.session_state['leave_start'] = None
                                                 st.session_state['leave_end'] = None
 
-                                            # ✅ FIX 5: counter++ → multiselect key बदलेगी
-                                            # → widget fresh/empty + busy_pnos DB से reload
+                                            # ✅ FIX 9: counter++ → multiselect fresh, busy list reload
                                             st.session_state.multiselect_key_counter += 1
-                                            time.sleep(0.4)
+                                            time.sleep(0.3)
                                             st.rerun()
                                     except Error as ex_m_db:
                                         st.error(f"डेटाबेस राइटिंग विफलता: {ex_m_db}")
                                         if conn.is_connected(): conn.close()
+
+                # ✅ LIVE DUTY STATUS — form के नीचे
+                st.markdown("---")
+                st.markdown("### 📊 आज की ड्यूटी स्थिति (लाइव)")
+
+                try:
+                    conn_top = get_db_connection()
+                    if conn_top is not None:
+                        thana_custom_pts = set()
+                        try:
+                            cursor_top = conn_top.cursor()
+                            cursor_top.execute("SET NAMES utf8mb4;")
+                            cursor_top.execute(
+                                "SELECT LOWER(TRIM(point_name)) FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) = LOWER(TRIM(%s))",
+                                [assigned_thana]
+                            )
+                            thana_custom_pts = set([r[0] for r in cursor_top.fetchall()])
+                            cursor_top.close()
+                        except Exception:
+                            pass
+
+                        q_today_all = """
+                            SELECT emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
+                                   duty_details AS 'ड्यूटी विवरण',
+                                   leave_from AS 'अवकाश से', leave_to AS 'अवकाश तक'
+                            FROM duty_allocations
+                            WHERE duty_date = %s AND thana = %s
+                            ORDER BY rank_name, emp_name
+                        """
+                        df_today_all = pd.read_sql(q_today_all, conn_top, params=[date.today(), assigned_thana])
+                        conn_top.close()
+
+                        if df_today_all.empty:
+                            st.info("ℹ️ आज थाना स्तर से कोई ड्यूटी नहीं लगी है।")
+                        else:
+                            auto_rows = []
+                            manual_rows = []
+                            for _, row in df_today_all.iterrows():
+                                d_str = str(row.get('ड्यूटी विवरण', '')).strip().lower()
+                                if d_str in thana_custom_pts or any(
+                                    kw in d_str for kw in ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+                                ):
+                                    auto_rows.append(row)
+                                else:
+                                    manual_rows.append(row)
+
+                            if manual_rows:
+                                df_manual_show = pd.DataFrame(manual_rows).reset_index(drop=True)
+                                st.markdown(f"**✋ मैनुअल ड्यूटी — कुल: {len(manual_rows)} कर्मी**")
+                                st.dataframe(df_manual_show, use_container_width=True, hide_index=True)
+                            else:
+                                st.info("✋ आज कोई मैनुअल ड्यूटी नहीं लगी है।")
+
+                            st.markdown("<br>", unsafe_allow_html=True)
+
+                            if auto_rows:
+                                df_auto_show = pd.DataFrame(auto_rows).reset_index(drop=True)
+                                st.markdown(f"**🤖 ऑटो-ड्यूटी — कुल: {len(auto_rows)} कर्मी**")
+                                st.dataframe(df_auto_show, use_container_width=True, hide_index=True)
+                            else:
+                                st.info("🤖 आज कोई ऑटो-ड्यूटी नहीं लगी है।")
+
+                except Exception as e_top:
+                    st.warning(f"⚠️ ड्यूटी स्थिति लोड में त्रुटि: {e_top}")
+
             else:
                 st.warning("⚠️ इस थाने का कोई स्टाफ उपलब्ध नहीं है।")
 
@@ -1263,7 +1352,7 @@ else:
                     l_busy_map = {}
                     if not df_l_busy.empty:
                         for _, br in df_l_busy.iterrows():
-                            pk = str(br['pno_number']).strip()
+                            pk = norm_pno(br['pno_number'])
                             l_busy_map[pk] = {
                                 'duty': br['duty_details'],
                                 'leave_from': br['leave_from'],
@@ -1271,15 +1360,14 @@ else:
                             }
 
                     if not df_l_all.empty:
-                        df_l_all['PNO_Clean'] = df_l_all['pno_number'].astype(str).str.strip().apply(lambda x: x.split('.')[0])
+                        df_l_all['PNO_Clean'] = df_l_all['pno_number'].apply(norm_pno)
                         l_free_pool = []
                         l_reserved_pool = []
                         l_leave_pool = []
 
                         for _, r_loc in df_l_all.iterrows():
                             p_k = r_loc['PNO_Clean']
-                            p_k_alt = p_k + ".0"
-                            bdata = l_busy_map.get(p_k) or l_busy_map.get(p_k_alt)
+                            bdata = l_busy_map.get(p_k)
                             if bdata:
                                 duty_str = str(bdata['duty'])
                                 lf = bdata['leave_from']
@@ -1650,3 +1738,4 @@ else:
                                 if conn_del.is_connected(): conn_del.close()
                 else:
                     st.info("ℹ️ हटाने के लिए ऊपर पुष्टि चेकबॉक्स पर टिक करें।")
+# Done
