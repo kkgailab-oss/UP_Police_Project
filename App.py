@@ -137,10 +137,10 @@ st.markdown("""
 # =============================================================================
 DB_HOST = "localhost"
 DB_USER = "root"
-# DB_PASS = "Virajsri@2026"
-# DB_NAME = "balrampur_police"
-DB_PASS = "Virajsri2026"
-DB_NAME = "blr_police"
+DB_PASS = "Virajsri@2026"
+DB_NAME = "balrampur_police"
+# DB_PASS = "Virajsri2026"
+# DB_NAME = "blr_police"
 
 def get_db_connection():
     try:
