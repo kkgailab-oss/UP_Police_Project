@@ -5,6 +5,7 @@ from datetime import datetime, date
 # तृतीय-पक्षीय महत्वपूर्ण लाइब्रेरीज़
 from numpy import long
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import mysql.connector
 from mysql.connector import Error
@@ -136,10 +137,10 @@ st.markdown("""
 # =============================================================================
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+# DB_PASS = "Virajsri@2026"
+# DB_NAME = "balrampur_police"
+DB_PASS = "Virajsri2026"
+DB_NAME = "blr_police"
 
 def get_db_connection():
     try:
@@ -369,10 +370,14 @@ else:
     st_col_time1, st_col_time2, st_col_time3 = st.columns([1.5, 5, 1.5])
 
     with st_col_time2:
-        # ✅ FIX 3: 100% JavaScript — browser का local date+time, हर सेकेंड live
-        st.markdown("""
+        # ✅ FIX 3 (अपडेटेड): components.html से असली लाइव घड़ी — हर सेकेंड अपडेट होगी
+        # (st.markdown के अंदर <script> टैग execute नहीं होते, इसीलिए घड़ी रुक जाती थी।
+        #  components.html एक iframe में JS को सही तरीके से run करता है, इसलिए अब यह
+        #  लगातार, बिना रुके, हर सेकंड टिक करेगी।)
+        components.html("""
             <div id="live-clock-bar" style='text-align:center; background-color:#f0f2f6; padding:12px;
                         border-radius:8px; border:2px solid #002147; font-weight:bold;
+                        font-family: "Noto Sans", "Mangal", "Segoe UI", Tahoma, sans-serif;
                         font-size:16px; color:#002147;'>
                 <span id="live-clock-date" style="color:#002147;">...</span>
                 &nbsp;|&nbsp;
@@ -395,12 +400,12 @@ else:
                         var timeEl = document.getElementById('live-clock-time');
                         if (dateEl) dateEl.innerHTML = '📅 <b>' + dd + '-' + mm + '-' + yyyy + ' | ' + day + '</b>';
                         if (timeEl) timeEl.textContent = hh + ':' + mi + ':' + ss;
-                        setTimeout(tick, 1000);
                     }
                     tick();
+                    setInterval(tick, 1000);
                 })();
             </script>
-        """, unsafe_allow_html=True)
+        """, height=70)
 
     st.markdown("<br>", unsafe_allow_html=True)
 
@@ -1563,11 +1568,11 @@ else:
             st.markdown(f"#### 👤 {assigned_thana} - नया कर्मी जोड़ें / कर्मी विवरण")
 
             DESIGNATION_LIST = [
-                "निरीक्षक (इंस्पेक्टर)", "उप निरीक्षक (SI)", "महिला उप निरीक्षक",
-                "सहायक उप निरीक्षक (ASI)", "हेड कांस्टेबल (मुख्य आरक्षी)",
-                "कांस्टेबल (आरक्षी)", "महिला कांस्टेबल (महिला आरक्षी)",
-                "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल", "कम्प्यूटर ऑपरेटर",
-                "पी0आर0डी0", "होमगार्ड", "अन्य"
+                "निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी",
+                "आरक्षी", "महिला आरक्षी","महिला मुख्य आरक्षी",
+                "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल", "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
+                "पी0आर0डी0", "होमगार्ड", "अन्य","चौकीदार"
             ]
 
             st.markdown("---")
@@ -1741,3 +1746,4 @@ else:
                 else:
                     st.info("ℹ️ हटाने के लिए ऊपर पुष्टि चेकबॉक्स पर टिक करें।")
 # Done
+
