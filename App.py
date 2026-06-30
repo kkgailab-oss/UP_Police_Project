@@ -451,7 +451,7 @@ else:
                 conn_hq_summary.close()
                 if not df_hq_all.empty:
                     st.markdown("---")
-                    st.markdown("### 📊 आज का पूरे जनपद का ड्यूटी सारांश")
+                    st.markdown("### 📊 पूरे जनपद का ड्यूटी सारांश")
                     total_duties = df_hq_all['cnt'].sum()
                     rank_summary = " | ".join([f"{row['rank_name']}: **{row['cnt']}**" for _, row in df_hq_all.iterrows()])
                     st.warning(f"⚠️ **कुल ड्यूटी:** {total_duties} कर्मी \n📌 {rank_summary}")
