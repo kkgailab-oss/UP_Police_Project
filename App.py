@@ -460,10 +460,11 @@ else:
         except Exception:
             pass
  
-        hq_tab1, hq_tab2, hq_tab3 = st.tabs([
+        hq_tab1, hq_tab2, hq_tab3, hq_tab4 = st.tabs([
             "📋 लाइव ड्यूटी ट्रैकर ",
             "👮 जनपद कर्मी मास्टर खोज ",
-            "🤖 स्मार्ट ऑटो-ड्यूटी जनरेटर (HQ)"
+            "🤖 स्मार्ट ऑटो-ड्यूटी जनरेटर (HQ)",
+            "📅 डेट रेंज रिपोर्ट (Excel)"
         ])
  
         # --- HQ Tab 1: Live Duty Tracker ---
@@ -838,6 +839,92 @@ else:
                             st.error("❌ कोई कर्मी नहीं मिला।")
                     except Exception as e_engine:
                         st.error(f"इंजन विफलता: {e_engine}")
+                        # --- HQ Tab 4: दिनांक रेंज रिपोर्ट (Excel डाउनलोड सहित) ---
+        with hq_tab4:
+            st.markdown("### 📅 दिनांक रेंज रिपोर्ट — पुराना डेटा खोजें एवं Excel डाउनलोड करें")
+            rc1, rc2, rc3 = st.columns(3)
+            with rc1:
+                range_from_date = st.date_input("📅 तिथि (From)", date.today(), key="hq_range_from_v6")
+            with rc2:
+                range_to_date = st.date_input("📅 तिथि (To)", date.today(), key="hq_range_to_v6")
+            with rc3:
+                range_thana = st.selectbox("थाना फ़िल्टर", ["जनपद के सभी थाने"] + THANA_LIST, key="hq_range_thana_v6")
+
+            rc4, rc5 = st.columns(2)
+            with rc4:
+                range_rank = st.selectbox(
+                    "पदनाम फ़िल्टर",
+                    ["सभी पदनाम", "निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                     "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "आरक्षी", "महिला आरक्षी",
+                     "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
+                     "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
+                     "पी0आर0डी0", "होमगार्ड", "अन्य", "चौकीदार"],
+                    key="hq_range_rank_v6"
+                )
+            with rc5:
+                range_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="hq_range_duty_v6")
+
+            if st.button("🔍 रेंज रिपोर्ट निकालें", type="primary", use_container_width=True, key="hq_range_search_btn_v6"):
+                if range_from_date > range_to_date:
+                    st.error("❌ 'From' तारीख 'To' तारीख से बाद की नहीं हो सकती!")
+                else:
+                    conn_range = get_db_connection()
+                    if conn_range is not None:
+                        try:
+                            q_range = """
+                                SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
+                                       emp_name AS 'कर्मचारी का नाम', rank_name AS 'पदनाम',
+                                       thana AS 'थाना/शाखा', duty_details AS 'आवंटित ड्यूटी विवरण',
+                                       leave_from AS 'अवकाश प्रारम्भ', leave_to AS 'अवकाश समाप्ति'
+                                FROM duty_allocations
+                                WHERE duty_date BETWEEN %s AND %s
+                            """
+                            range_params = [range_from_date, range_to_date]
+                            if range_thana != "जनपद के सभी थाने":
+                                q_range += " AND thana = %s"
+                                range_params.append(range_thana)
+                            if range_rank != "सभी पदनाम":
+                                q_range += " AND rank_name = %s"
+                                range_params.append(range_rank)
+                            if range_duty != "सभी ड्यूटियाँ":
+                                q_range += " AND duty_details LIKE %s"
+                                range_params.append(f"%{range_duty}%")
+                            q_range += " ORDER BY duty_date ASC, thana ASC, duty_details ASC"
+
+                            df_range_report = pd.read_sql(q_range, conn_range, params=range_params)
+                            conn_range.close()
+
+                            if df_range_report.empty:
+                                st.info("💡 चयनित तिथि रेंज व फ़िल्टर के अनुसार कोई ड्यूटी रिकॉर्ड नहीं मिला।")
+                                st.session_state.live_report_df = None
+                            else:
+                                if 'PNO नंबर' in df_range_report.columns:
+                                    df_range_report['PNO नंबर'] = df_range_report['PNO नंबर'].apply(norm_pno)
+                                df_range_report.insert(0, 'क्रम सं.', range(1, len(df_range_report) + 1))
+                                st.session_state.live_report_df = df_range_report
+                                st.success(f"✅ कुल {len(df_range_report)} ड्यूटी रिकॉर्ड मिले (तिथि: {range_from_date.strftime('%d-%m-%Y')} से {range_to_date.strftime('%d-%m-%Y')})")
+                        except Exception as e_range:
+                            st.error(f"रिपोर्ट त्रुटि: {e_range}")
+                            if conn_range.is_connected(): conn_range.close()
+
+            if st.session_state.get('live_report_df') is not None:
+                df_show_range = st.session_state.live_report_df
+                st.dataframe(df_show_range, use_container_width=True, hide_index=True)
+
+                import io
+                excel_buffer = io.BytesIO()
+                with pd.ExcelWriter(excel_buffer, engine='openpyxl') as writer:
+                    df_show_range.to_excel(writer, index=False, sheet_name='ड्यूटी रिपोर्ट')
+                excel_buffer.seek(0)
+
+                st.download_button(
+                    label="⬇️ Excel में डाउनलोड करें",
+                    data=excel_buffer,
+                    file_name=f"duty_report_{range_from_date.strftime('%Y%m%d')}_to_{range_to_date.strftime('%Y%m%d')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="hq_range_download_btn_v6"
+                )
  
     # =========================================================================
     # THANA USER VIEW
@@ -846,10 +933,11 @@ else:
         assigned_thana = THANA_MAPPING.get(st.session_state.user_role, "अज्ञात थाना विंग")
         st.markdown(f"<h1 style='color:#002147; margin-top:0;'>🛡️ थाना  - {assigned_thana}</h1>", unsafe_allow_html=True)
  
-        thana_tab1, thana_tab2, thana_tab3 = st.tabs([
+        thana_tab1, thana_tab2, thana_tab3, thana_tab4 = st.tabs([
             "✍️ दैनिक ड्यूटी मैनुअल FEEDING (रजिस्टर विंग)",
             "🤖 स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन",
-            "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें"
+            "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें",
+            "📅 डेट रेंज रिपोर्ट (Excel)"
         ])
  
         # =====================================================================
@@ -1765,4 +1853,87 @@ else:
                                 if conn_del.is_connected(): conn_del.close()
                 else:
                     st.info("ℹ️ हटाने के लिए ऊपर पुष्टि चेकबॉक्स पर टिक करें।")
+                    # =====================================================================
+        # THANA TAB 4: दिनांक रेंज रिपोर्ट (Excel डाउनलोड सहित)
+        # =====================================================================
+        with thana_tab4:
+            st.markdown(f"### 📅 {assigned_thana} - दिनांक रेंज रिपोर्ट एवं Excel डाउनलोड")
+            trc1, trc2 = st.columns(2)
+            with trc1:
+                th_range_from = st.date_input("📅 तिथि (From)", date.today(), key="th_range_from_v6")
+            with trc2:
+                th_range_to = st.date_input("📅 तिथि (To)", date.today(), key="th_range_to_v6")
+
+            trc3, trc4 = st.columns(2)
+            with trc3:
+                th_range_rank = st.selectbox(
+                    "पदनाम फ़िल्टर",
+                    ["सभी पदनाम", "निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                     "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "आरक्षी", "महिला आरक्षी",
+                     "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
+                     "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
+                     "पी0आर0डी0", "होमगार्ड", "अन्य", "चौकीदार"],
+                    key="th_range_rank_v6"
+                )
+            with trc4:
+                th_range_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="th_range_duty_v6")
+
+            if st.button("🔍 रेंज रिपोर्ट निकालें", type="primary", use_container_width=True, key="th_range_search_btn_v6"):
+                if th_range_from > th_range_to:
+                    st.error("❌ 'From' तारीख 'To' तारीख से बाद की नहीं हो सकती!")
+                else:
+                    conn_th_range = get_db_connection()
+                    if conn_th_range is not None:
+                        try:
+                            q_th_range = """
+                                SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
+                                       emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
+                                       duty_details AS 'ड्यूटी विवरण',
+                                       leave_from AS 'अवकाश प्रारम्भ', leave_to AS 'अवकाश समाप्ति'
+                                FROM duty_allocations
+                                WHERE duty_date BETWEEN %s AND %s AND thana = %s
+                            """
+                            th_range_params = [th_range_from, th_range_to, assigned_thana]
+                            if th_range_rank != "सभी पदनाम":
+                                q_th_range += " AND rank_name = %s"
+                                th_range_params.append(th_range_rank)
+                            if th_range_duty != "सभी ड्यूटियाँ":
+                                q_th_range += " AND duty_details LIKE %s"
+                                th_range_params.append(f"%{th_range_duty}%")
+                            q_th_range += " ORDER BY duty_date ASC, duty_details ASC"
+
+                            df_th_range_report = pd.read_sql(q_th_range, conn_th_range, params=th_range_params)
+                            conn_th_range.close()
+
+                            if df_th_range_report.empty:
+                                st.info("💡 चयनित तिथि रेंज व फ़िल्टर के अनुसार कोई ड्यूटी रिकॉर्ड नहीं मिला।")
+                                st.session_state.thana_range_report_df = None
+                            else:
+                                if 'PNO नंबर' in df_th_range_report.columns:
+                                    df_th_range_report['PNO नंबर'] = df_th_range_report['PNO नंबर'].apply(norm_pno)
+                                df_th_range_report.insert(0, 'क्रम सं.', range(1, len(df_th_range_report) + 1))
+                                st.session_state.thana_range_report_df = df_th_range_report
+                                st.success(f"✅ कुल {len(df_th_range_report)} ड्यूटी रिकॉर्ड मिले (तिथि: {th_range_from.strftime('%d-%m-%Y')} से {th_range_to.strftime('%d-%m-%Y')})")
+                        except Exception as e_th_range:
+                            st.error(f"रिपोर्ट त्रुटि: {e_th_range}")
+                            if conn_th_range.is_connected(): conn_th_range.close()
+
+            if st.session_state.get('thana_range_report_df') is not None:
+                df_th_show_range = st.session_state.thana_range_report_df
+                st.dataframe(df_th_show_range, use_container_width=True, hide_index=True)
+
+                import io
+                th_excel_buffer = io.BytesIO()
+                with pd.ExcelWriter(th_excel_buffer, engine='openpyxl') as writer:
+                    df_th_show_range.to_excel(writer, index=False, sheet_name='ड्यूटी रिपोर्ट')
+                th_excel_buffer.seek(0)
+
+                st.download_button(
+                    label="⬇️ Excel में डाउनलोड करें",
+                    data=th_excel_buffer,
+                    file_name=f"{assigned_thana}_duty_report_{th_range_from.strftime('%Y%m%d')}_to_{th_range_to.strftime('%Y%m%d')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="th_range_download_btn_v6"
+                )
 # Done
