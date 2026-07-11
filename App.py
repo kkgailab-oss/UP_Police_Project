@@ -9,6 +9,13 @@ import streamlit.components.v1 as components
 import pandas as pd
 import mysql.connector
 from mysql.connector import Error
+
+from special_duty_utils import (
+    is_female_only_special_duty_type,
+    is_female_designation,
+    parse_duty_time_range,
+    duty_ranges_overlap,
+)
  
 warnings.filterwarnings("ignore", category=UserWarning)
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -28,6 +35,30 @@ def norm_pno(v):
         return str(int(float(s)))
     except Exception:
         return s
+
+
+def build_time_range_for_selection(selected_date, start_time=None, end_time=None):
+    start_dt = datetime.combine(selected_date, start_time or dt_module.time(0, 0))
+    end_dt = datetime.combine(selected_date, end_time or dt_module.time(23, 59))
+    return start_dt, end_dt
+
+
+def is_duty_conflicting_with_existing(existing_duty_date, existing_duty_details, target_duty_date, target_start_dt=None, target_end_dt=None):
+    if existing_duty_date is None:
+        return False
+
+    existing_date = existing_duty_date.date() if isinstance(existing_duty_date, datetime) else existing_duty_date
+    if existing_date != target_duty_date:
+        return False
+
+    target_start_dt, target_end_dt = build_time_range_for_selection(target_duty_date, target_start_dt.time() if target_start_dt else None, target_end_dt.time() if target_end_dt else None) if target_start_dt and target_end_dt else (datetime.combine(target_duty_date, dt_module.time(0, 0)), datetime.combine(target_duty_date, dt_module.time(23, 59)))
+
+    existing_range = parse_duty_time_range(existing_duty_details or "")
+    if existing_range is None:
+        return True
+
+    existing_start, existing_end = existing_range
+    return duty_ranges_overlap(existing_start, existing_end, target_start_dt, target_end_dt)
  
 # =============================================================================
 # चरण 1: पोर्टल पेज कॉन्फ़िगरेशन
@@ -137,10 +168,10 @@ st.markdown("""
 # =============================================================================
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+# DB_PASS = "Virajsri@2026"
+# DB_NAME = "balrampur_police"
+DB_PASS = "Virajsri2026"
+DB_NAME = "blr_police"
  
 def get_db_connection():
     try:
@@ -272,13 +303,33 @@ THANA_LIST = [
     "रिजर्व पुलिस लाइन", "महिला थाना", "साइबर क्राइम थाना"
 ]
  
+SPECIAL_DUTY_TYPES = [
+    "कृपया विशेष ड्यूटी का चयन करें",
+    "संतरी ड्यूटी",
+    "होमगार्ड ड्यूटी",
+    "सम्बद्धता ड्यूटी",
+    "महिला हेल्पडेस्क ड्यूटी",
+    "साइबर हेल्पडेस्क ड्यूटी",
+    "मेडिकल ड्यूटी (पुरुष)",
+    "मेडिकल ड्यूटी (महिला)",
+    "दिवसाधिकारी",
+    "रात्रि अधिकारी",
+    "दिवसाधिकारी / रात्रि अधिकारी",
+    "डाक ड्यूटी",
+    "मिशन शक्ति टीम ड्यूटी",
+    "थाना प्रभारी हमराह ड्यूटी",
+    "जनशिकायत हेल्पडेस्क ड्यूटी",
+    "सी0सी0यू0 टीम",
+    "सी0पी0यू0 टीम (कम्युनिटी पुलिसिंग यूनिट)"
+]
+
 DUTY_TYPES = [
     "शांति व्यवस्था ड्यूटी (L&O)", "वीआईपी (VIP) – ड्यूटी","रात्रि गश्त","फुट पैट्रोलिंग / पैदल गश्त", "पिकेट/गश्त",
     "सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी","रिजर्व ड्यूटी", "संतरी ड्यूटी", "कोर्ट ड्यूटी",
     "समन तामीला", "तफ्तीश/जांच", "चाइल्डकेयर अवकाश", "पितृत्व अवकाश",
     "मातृत्व अवकाश", "आकस्मिक अवकाश", "प्रसूति अवकाश", "उपार्जित अवकाश",
     "सामान्य अवकाश", "गैर हाजिर", "निलम्बित", "अन्य"
-]
+] + SPECIAL_DUTY_TYPES
  
 USER_CREDENTIALS = {
     "hq_master":  "hq@123",
@@ -502,12 +553,13 @@ else:
 
         hq_tab5_label = f"🔔 ड्यूटी संशोधन अनुरोध ({pending_dm_count})" if pending_dm_count > 0 else "🔔 ड्यूटी संशोधन अनुरोध"
 
-        hq_tab1, hq_tab2, hq_tab3, hq_tab4, hq_tab5 = st.tabs([
+        hq_tab1, hq_tab2, hq_tab3, hq_tab4, hq_tab5, hq_tab6 = st.tabs([
             "📋 लाइव ड्यूटी ट्रैकर ",
             "👮 जनपद कर्मी मास्टर खोज ",
             "🤖 स्मार्ट ऑटो-ड्यूटी जनरेटर (HQ)",
             "📅 डेट रेंज रिपोर्ट (Excel)",
-            hq_tab5_label
+            hq_tab5_label,
+            "⭐ विशेष ड्यूटी"
         ])
  
         # --- HQ Tab 1: Live Duty Tracker ---
@@ -969,7 +1021,55 @@ else:
                     key="hq_range_download_btn_v6"
                 )
 
-        # --- HQ Tab 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध प्रबन्धन ---
+        # --- HQ Tab 6: Special Duty Grid View ---
+        with hq_tab6:
+            st.markdown("### ⭐ मुख्यालय विशेष ड्यूटी ग्रिड व्यू")
+            sp_hq_col1, sp_hq_col2 = st.columns(2)
+            with sp_hq_col1:
+                hq_special_view_date = st.date_input("📅 विशेष ड्यूटी तिथि चुनें", date.today(), key="hq_special_view_date")
+            with sp_hq_col2:
+                hq_special_view_thana = st.selectbox("🏢 थाना फ़िल्टर", ["सभी थाने"] + THANA_LIST, key="hq_special_view_thana")
+
+            conn_hq_special_view = get_db_connection()
+            if conn_hq_special_view is not None:
+                try:
+                    cursor_hq_special_view = conn_hq_special_view.cursor()
+                    cursor_hq_special_view.execute("SET NAMES utf8mb4;")
+                    q_hq_special_view = """
+                        SELECT duty_date AS 'तिथि', pno_number AS 'PNO', emp_name AS 'नाम', rank_name AS 'पदनाम',
+                               thana AS 'थाना', duty_details AS 'विशेष ड्यूटी'
+                        FROM duty_allocations
+                        WHERE duty_date = %s
+                    """
+                    params_hq_special = [hq_special_view_date]
+                    if hq_special_view_thana != "सभी थाने":
+                        q_hq_special_view += " AND thana = %s"
+                        params_hq_special.append(hq_special_view_thana)
+                    df_hq_special_view = pd.read_sql(q_hq_special_view, conn_hq_special_view, params=params_hq_special)
+                    cursor_hq_special_view.close()
+                    conn_hq_special_view.close()
+
+                    if not df_hq_special_view.empty:
+                        def is_special_duty_row_hq(text):
+                            text = str(text or "")
+                            return any(special_name in text for special_name in SPECIAL_DUTY_TYPES)
+                        df_hq_special_view = df_hq_special_view[df_hq_special_view['विशेष ड्यूटी'].apply(is_special_duty_row_hq)].copy()
+                        df_hq_special_view = df_hq_special_view[
+                            df_hq_special_view['पदनाम'].astype(str).str.contains("उप निरीक्षक", case=False, na=False)
+                        ].copy()
+                        if not df_hq_special_view.empty:
+                            st.success(f"✅ {len(df_hq_special_view)} उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड मिले।")
+                            st.dataframe(df_hq_special_view.sort_values(by='नाम', kind='stable').reset_index(drop=True), use_container_width=True, hide_index=True)
+                        else:
+                            st.info("📌 चयनित तिथि/थाने के लिए कोई उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
+                    else:
+                        st.info("📌 चयनित तिथि/थाने के लिए कोई उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
+                except Exception as ex_hq_special_view:
+                    st.error(f"विशेष ड्यूटी ग्रिड त्रुटि: {ex_hq_special_view}")
+                    if conn_hq_special_view.is_connected():
+                        conn_hq_special_view.close()
+
+        # --- HQ Tab 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थान अनुरोध प्रबन्धन ---
         with hq_tab5:
             st.markdown("### 🔔 ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध प्रबन्धन")
             st.caption("थाना स्तर से आई अनुरोधों को यहाँ से स्वीकृत या अस्वीकृत करें। स्वीकृति होते ही सम्बंधित कर्मी तुरंत उस ड्यूटी से हटकर रिजर्व/उपलब्ध सूची में आ जाएगा।")
@@ -1193,14 +1293,536 @@ else:
         assigned_thana = THANA_MAPPING.get(st.session_state.user_role, "अज्ञात थाना विंग")
         st.markdown(f"<h1 style='color:#002147; margin-top:0;'>🛡️ थाना  - {assigned_thana}</h1>", unsafe_allow_html=True)
  
-        thana_tab1, thana_tab2, thana_tab3, thana_tab4, thana_tab5 = st.tabs([
+        thana_tab1, thana_tab2, thana_tab3, thana_tab4, thana_tab5, thana_tab6 = st.tabs([
             "✍️ दैनिक ड्यूटी मैनुअल FEEDING (रजिस्टर विंग)",
             "🤖 स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन",
             "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें",
             "📅 डेट रेंज रिपोर्ट (Excel)",
-            "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध"
+            "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध",
+            "⭐ विशेष ड्यूटी"
         ])
  
+        # =====================================================================
+        # THANA TAB 6: Special Duty
+        # =====================================================================
+        with thana_tab6:
+            st.markdown(f"#### ⭐ {assigned_thana} - विशेष ड्यूटी प्रविष्टि")
+            st.caption("यह टैब अलग से विशेष ड्यूटी जैसे संतरी, होमगार्ड, महिला हेल्पडेस्क, मेडिकल, साइबर हेल्पडेस्क आदि के लिए है।")
+
+            sp_col1, sp_col2 = st.columns(2)
+            with sp_col1:
+                special_date = st.date_input("📅 विशेष ड्यूटी की तिथि", date.today(), key="special_duty_date")
+            with sp_col2:
+                special_duty_main = st.selectbox(
+                    "📋 विशेष ड्यूटी प्रकार",
+                    SPECIAL_DUTY_TYPES,
+                    key="special_duty_main"
+                )
+
+            special_is_officer = special_duty_main in {"दिवसाधिकारी", "रात्रि अधिकारी", "दिवसाधिकारी / रात्रि अधिकारी"}
+            is_sentry_duty = (special_duty_main == "संतरी ड्यूटी")
+            is_female_only_special_duty = is_female_only_special_duty_type(special_duty_main)
+
+            # =====================================================================
+            # ✅ नई सुविधा: संतरी ड्यूटी — 24 घण्टे की 3-3 घण्टे वाली रैण्डम शिफ्ट व्यवस्था
+            # शाम 06:00 बजे (चयनित तिथि) से अगले दिन शाम 06:00 बजे तक, 03 आरक्षियों में
+            # बंटी हुई ड्यूटी — पहले 02 आरक्षी 9-9 घण्टे तथा तीसरा आरक्षी 6 घण्टे।
+            # =====================================================================
+            if is_sentry_duty:
+                import random as _sentry_random
+                import datetime as _sentry_dt
+
+                sentry_day1 = special_date
+                sentry_day2 = special_date + _sentry_dt.timedelta(days=1)
+
+                st.info(
+                    f"📅 संतरी ड्यूटी अवधि: **{sentry_day1.strftime('%d-%m-%Y')} शाम 06:00 बजे** से "
+                    f"**{sentry_day2.strftime('%d-%m-%Y')} शाम 06:00 बजे** तक "
+                    f"(कुल 24 घण्टे, 3-3 घण्टे की शिफ्ट में 03 आरक्षी)"
+                )
+
+                # स्लॉट पैटर्न: (bucket_date, प्रारम्भ, समाप्ति, भूमिका क्रमांक 0/1/2)
+                SENTRY_SLOTS = [
+                    (sentry_day1, "18:00", "21:00", 0),
+                    (sentry_day1, "21:00", "00:00", 1),
+                    (sentry_day2, "00:00", "03:00", 2),
+                    (sentry_day2, "03:00", "06:00", 0),
+                    (sentry_day2, "06:00", "09:00", 1),
+                    (sentry_day2, "09:00", "12:00", 2),
+                    (sentry_day2, "12:00", "15:00", 0),
+                    (sentry_day2, "15:00", "18:00", 1),
+                ]
+
+                conn_sentry = get_db_connection()
+                df_sentry_pool = pd.DataFrame()
+                sentry_busy_pnos = set()
+                if conn_sentry is not None:
+                    try:
+                        cursor_sentry = conn_sentry.cursor()
+                        cursor_sentry.execute("SET NAMES utf8mb4;")
+                        q_sentry_emp = """
+                            SELECT pno_number, emp_name, designation
+                            FROM employees
+                            WHERE Thana = %s AND designation = 'आरक्षी'
+                            ORDER BY emp_name ASC
+                        """
+                        df_sentry_pool = pd.read_sql(q_sentry_emp, conn_sentry, params=[assigned_thana])
+
+                        # चयनित तिथि (day1) एवं अगली तिथि (day2) दोनों पर व्यस्त कर्मियों की सूची
+                        q_sentry_busy = """
+                            SELECT DISTINCT pno_number
+                            FROM duty_allocations
+                            WHERE thana = %s
+                            AND (
+                                duty_date IN (%s, %s)
+                                OR (
+                                    leave_from IS NOT NULL AND leave_to IS NOT NULL
+                                    AND (%s BETWEEN leave_from AND leave_to OR %s BETWEEN leave_from AND leave_to)
+                                )
+                            )
+                        """
+                        cursor_sentry.execute(
+                            q_sentry_busy,
+                            (assigned_thana, sentry_day1, sentry_day2, sentry_day1, sentry_day2)
+                        )
+                        sentry_busy_pnos = set(norm_pno(r[0]) for r in cursor_sentry.fetchall())
+                        cursor_sentry.close()
+                        conn_sentry.close()
+                    except Exception as ex_sentry_fetch:
+                        st.error(f"आरक्षी सूची फैचिंग त्रुटि: {ex_sentry_fetch}")
+                        if conn_sentry.is_connected():
+                            conn_sentry.close()
+
+                if not df_sentry_pool.empty:
+                    df_sentry_pool['pno_clean'] = df_sentry_pool['pno_number'].apply(norm_pno)
+                    df_sentry_available = df_sentry_pool[~df_sentry_pool['pno_clean'].isin(sentry_busy_pnos)].copy()
+                    df_sentry_busy_show = df_sentry_pool[df_sentry_pool['pno_clean'].isin(sentry_busy_pnos)].copy()
+
+                    st.markdown(f"""
+                        <div class="available-counter">
+                            👮 कुल आरक्षी: <span>{len(df_sentry_pool)}</span> &nbsp;|&nbsp;
+                            ✅ उपलब्ध: <span>{len(df_sentry_available)}</span> &nbsp;|&nbsp;
+                            🔴 व्यस्त: <span>{len(df_sentry_busy_show)}</span>
+                        </div>
+                    """, unsafe_allow_html=True)
+
+                    if not df_sentry_busy_show.empty:
+                        with st.expander(f"🔴 {len(df_sentry_busy_show)} आरक्षी पहले से व्यस्त हैं", expanded=False):
+                            st.dataframe(
+                                df_sentry_busy_show[['pno_clean', 'emp_name']].rename(
+                                    columns={'pno_clean': 'PNO', 'emp_name': 'नाम'}
+                                ),
+                                use_container_width=True, hide_index=True
+                            )
+
+                    # तिथि बदलने पर पुरानी रैण्डम सूची रीसेट हो जाएगी
+                    sentry_state_key = f"{sentry_day1.strftime('%Y%m%d')}_{assigned_thana}"
+                    if st.session_state.get('sentry_last_date') != sentry_state_key:
+                        st.session_state.sentry_last_date = sentry_state_key
+                        st.session_state.sentry_assignment = None
+
+                    if len(df_sentry_available) < 3:
+                        st.warning(
+                            f"⚠️ संतरी ड्यूटी हेतु कम से कम 3 उपलब्ध आरक्षी चाहिए। "
+                            f"वर्तमान में केवल {len(df_sentry_available)} आरक्षी उपलब्ध हैं।"
+                        )
+                    else:
+                        bcol_r1, bcol_r2 = st.columns(2)
+                        with bcol_r1:
+                            btn_generate_sentry = st.button(
+                                "🎲 रैण्डम 03 आरक्षी चयन करें", use_container_width=True, key="btn_gen_sentry_v1"
+                            )
+                        with bcol_r2:
+                            btn_regenerate_sentry = st.button(
+                                "🔀 पुनः रैण्डम करें", use_container_width=True, key="btn_regen_sentry_v1"
+                            )
+
+                        if btn_generate_sentry or btn_regenerate_sentry:
+                            chosen_three = df_sentry_available.sample(n=3).reset_index(drop=True)
+                            order_idx = list(range(3))
+                            _sentry_random.shuffle(order_idx)
+                            st.session_state.sentry_assignment = {
+                                "pnos": chosen_three['pno_clean'].tolist(),
+                                "names": chosen_three['emp_name'].tolist(),
+                                "designations": chosen_three['designation'].tolist(),
+                                "order": order_idx
+                            }
+                            st.rerun()
+
+                        if st.session_state.get('sentry_assignment'):
+                            sa = st.session_state.sentry_assignment
+                            order = sa['order']
+
+                            # भूमिका क्रमांक (0/1/2) -> रैण्डम रूप से चुना गया वास्तविक व्यक्ति
+                            person_of_role = {role: order[role] for role in range(3)}
+
+                            # प्रत्येक व्यक्ति की तिथि-वार शिफ्ट सूची तैयार करना
+                            person_day_shifts = {p_idx: {} for p_idx in range(3)}
+                            for bucket_date, s_start, s_end, role in SENTRY_SLOTS:
+                                p_idx = person_of_role[role]
+                                person_day_shifts[p_idx].setdefault(bucket_date, []).append(f"{s_start}-{s_end}")
+
+                            preview_rows = []
+                            for p_idx in range(3):
+                                p_pno = sa['pnos'][p_idx]
+                                p_name = sa['names'][p_idx]
+                                p_desig = sa['designations'][p_idx]
+                                total_hours = sum(len(v) * 3 for v in person_day_shifts[p_idx].values())
+                                for bucket_date, shifts in person_day_shifts[p_idx].items():
+                                    preview_rows.append({
+                                        "नाम": p_name, "PNO": p_pno, "पदनाम": p_desig,
+                                        "तिथि": bucket_date.strftime('%d-%m-%Y'),
+                                        "समय-सीमा": ", ".join(shifts),
+                                        "कुल ड्यूटी घण्टे": f"{total_hours} घण्टे"
+                                    })
+
+                            st.markdown("#### 📋 संतरी ड्यूटी शिफ्ट पूर्वावलोकन (रैण्डम)")
+                            st.dataframe(pd.DataFrame(preview_rows), use_container_width=True, hide_index=True)
+
+                            special_duty_desc_sentry = st.text_input(
+                                "अतिरिक्त विवरण (वैकल्पिक)", "",
+                                placeholder="उदा.: थाना मुख्यालय पर तैनाती",
+                                key="special_duty_desc_sentry"
+                            ).strip()
+
+                            if st.button("💾 संतरी ड्यूटी लॉक करें", use_container_width=True, type="primary", key="btn_lock_sentry_v1"):
+                                conn_save_sentry = get_db_connection()
+                                if conn_save_sentry is not None:
+                                    try:
+                                        cursor_save_sentry = conn_save_sentry.cursor()
+                                        cursor_save_sentry.execute("SET NAMES utf8mb4;")
+
+                                        conflict_sentry = False
+                                        for p_idx in range(3):
+                                            p_pno = sa['pnos'][p_idx]
+                                            for bucket_date in person_day_shifts[p_idx].keys():
+                                                cursor_save_sentry.execute("""
+                                                    SELECT emp_name FROM duty_allocations
+                                                    WHERE (pno_number = %s OR pno_number = %s) AND duty_date = %s
+                                                """, (p_pno, p_pno + '.0', bucket_date))
+                                                if cursor_save_sentry.fetchone():
+                                                    st.error(
+                                                        f"❌ कर्मी (PNO: {p_pno}) की {bucket_date.strftime('%d-%m-%Y')} "
+                                                        f"को ड्यूटी पहले से लगी है!"
+                                                    )
+                                                    conflict_sentry = True
+
+                                        if not conflict_sentry:
+                                            inserted_sentry_count = 0
+                                            for p_idx in range(3):
+                                                p_pno = sa['pnos'][p_idx]
+                                                p_name = sa['names'][p_idx]
+                                                p_desig = sa['designations'][p_idx]
+                                                for bucket_date, shifts in person_day_shifts[p_idx].items():
+                                                    full_duty_str = f"संतरी ड्यूटी | {', '.join(shifts)}"
+                                                    if special_duty_desc_sentry:
+                                                        full_duty_str += f" - {special_duty_desc_sentry}"
+                                                    q_ins_sentry = """
+                                                        INSERT INTO duty_allocations
+                                                        (duty_date, pno_number, emp_name, rank_name, thana, duty_details, leave_from, leave_to)
+                                                        VALUES (%s, %s, %s, %s, %s, %s, NULL, NULL)
+                                                        ON DUPLICATE KEY UPDATE
+                                                        duty_details=%s, thana=%s, emp_name=%s, rank_name=%s
+                                                    """
+                                                    cursor_save_sentry.execute(q_ins_sentry, [
+                                                        bucket_date, p_pno, p_name, p_desig, assigned_thana, full_duty_str,
+                                                        full_duty_str, assigned_thana, p_name, p_desig
+                                                    ])
+                                                    inserted_sentry_count += 1
+
+                                            conn_save_sentry.commit()
+                                            cursor_save_sentry.close()
+                                            conn_save_sentry.close()
+
+                                            st.success(
+                                                f"🎉 सफलता: 03 आरक्षियों की संतरी ड्यूटी "
+                                                f"{sentry_day1.strftime('%d-%m-%Y')} शाम 06:00 से "
+                                                f"{sentry_day2.strftime('%d-%m-%Y')} शाम 06:00 तक सफलतापूर्वक लॉक हो गई "
+                                                f"({inserted_sentry_count} रिकॉर्ड सेव हुए)।"
+                                            )
+                                            st.session_state.sentry_assignment = None
+                                            time.sleep(1.5)
+                                            st.rerun()
+                                        else:
+                                            if conn_save_sentry.is_connected():
+                                                conn_save_sentry.close()
+                                    except Error as ex_save_sentry:
+                                        st.error(f"डेटाबेस राइटिंग विफलता: {ex_save_sentry}")
+                                        if conn_save_sentry.is_connected():
+                                            conn_save_sentry.close()
+                else:
+                    st.warning(f"⚠️ {assigned_thana} में 'आरक्षी' पदनाम का कोई कर्मी पंजीकृत नहीं है।")
+
+            if special_is_officer or is_female_only_special_duty:
+                st.markdown("#### ⏰ ड्यूटी समय-सीमा")
+                if is_female_only_special_duty:
+                    st.info("📌 यह ड्यूटी केवल महिला कर्मियों के लिए है, इसलिए समय-सीमा भी दर्ज की जाएगी ताकि ड्यूटी समाप्त होने पर फिर से उपलब्ध दिखाया जा सके।")
+                sp_dt1, sp_dt2 = st.columns(2)
+                with sp_dt1:
+                    special_start_date = st.date_input("प्रारम्भ तिथि", date.today(), key="special_start_date")
+                    special_start_time = st.time_input("प्रारम्भ समय", value=dt_module.time(8, 0), key="special_start_time")
+                with sp_dt2:
+                    special_end_date = st.date_input("समाप्ति तिथि", date.today(), key="special_end_date")
+                    special_end_time = st.time_input("समाप्ति समय", value=dt_module.time(20, 0), key="special_end_time")
+            else:
+                special_start_date = special_date
+                special_end_date = special_date
+                special_start_time = None
+                special_end_time = None
+
+            conn_special = get_db_connection()
+            df_special_employees = pd.DataFrame()
+            if conn_special is not None:
+                try:
+                    cursor_special = conn_special.cursor()
+                    cursor_special.execute("SET NAMES utf8mb4;")
+                    q_special_emp = "SELECT pno_number, emp_name, designation FROM employees WHERE Thana = %s ORDER BY emp_name ASC"
+                    df_special_employees = pd.read_sql(q_special_emp, conn_special, params=[assigned_thana])
+                    conn_special.close()
+                except Error as ex_special_e:
+                    st.error(f"थाना स्टाफ फैचिंग त्रुटि: {ex_special_e}")
+                    if conn_special.is_connected():
+                        conn_special.close()
+
+            if not df_special_employees.empty:
+                if special_is_officer:
+                    df_special_employees = df_special_employees[
+                        df_special_employees['designation'].astype(str).str.contains("उप निरीक्षक", case=False, na=False)
+                    ].copy()
+                    st.info("📌 यह विकल्प केवल उपलब्ध उप-निरीक्षक कर्मियों के लिए दिखाया जा रहा है।")
+                elif is_female_only_special_duty:
+                    df_special_employees = df_special_employees[
+                        df_special_employees['designation'].astype(str).apply(lambda value: is_female_designation(value))
+                    ].copy()
+                    st.info("📌 यह विकल्प केवल महिला आरक्षी/महिला मुख्य आरक्षी/महिला उप निरीक्षक/महिला निरीक्षक कर्मियों के लिए दिखाया जा रहा है।")
+                df_special_employees['pno_clean'] = df_special_employees['pno_number'].apply(norm_pno)
+
+                conn_filter_special = get_db_connection()
+                busy_pnos_special = set()
+                busy_duty_map_special = {}
+                if conn_filter_special is not None:
+                    try:
+                        cursor_filter_special = conn_filter_special.cursor()
+                        cursor_filter_special.execute("SET NAMES utf8mb4;")
+                        q_busy_special = """
+                            SELECT DISTINCT pno_number, duty_details, duty_date
+                            FROM duty_allocations
+                            WHERE thana = %s
+                        """
+                        cursor_filter_special.execute(q_busy_special, (assigned_thana,))
+                        for row in cursor_filter_special.fetchall():
+                            pno_k_special = norm_pno(row[0])
+                            existing_duty_date = row[2]
+                            existing_duty_details = row[1]
+                            if is_duty_conflicting_with_existing(
+                                existing_duty_date,
+                                existing_duty_details,
+                                special_date,
+                                datetime.combine(special_start_date, special_start_time or dt_module.time(0, 0)) if (special_is_officer or is_female_only_special_duty) else None,
+                                datetime.combine(special_end_date, special_end_time or dt_module.time(23, 59)) if (special_is_officer or is_female_only_special_duty) else None,
+                            ):
+                                busy_pnos_special.add(pno_k_special)
+                                busy_duty_map_special[pno_k_special] = existing_duty_details
+                        cursor_filter_special.close()
+                        conn_filter_special.close()
+                    except Exception:
+                        pass
+
+                df_available_special = df_special_employees[~df_special_employees['pno_clean'].isin(busy_pnos_special)].copy()
+                df_busy_special_today = df_special_employees[df_special_employees['pno_clean'].isin(busy_pnos_special)].copy()
+
+                total_employees_special = len(df_special_employees)
+                available_count_special = len(df_available_special)
+                busy_count_special = len(df_busy_special_today)
+
+                st.markdown(f"""
+                    <div class="available-counter">
+                        👮 कुल पंजीकृत कर्मी: <span>{total_employees_special}</span> &nbsp;|&nbsp;
+                        ✅ उपलब्ध: <span>{available_count_special}</span> &nbsp;|&nbsp;
+                        🔴 पहले से व्यस्त: <span>{busy_count_special}</span>
+                        &nbsp; (तारीख: {special_date.strftime('%d-%m-%Y')})
+                    </div>
+                """, unsafe_allow_html=True)
+
+                if not df_busy_special_today.empty:
+                    with st.expander(f"🔴 {busy_count_special} कर्मी पहले से व्यस्त हैं", expanded=False):
+                        busy_display_rows_special = []
+                        for _, br in df_busy_special_today.iterrows():
+                            pno_k_special = br['pno_clean']
+                            busy_display_rows_special.append({
+                                "नाम": br['emp_name'],
+                                "पदनाम": br['designation'],
+                                "PNO": pno_k_special,
+                                "आवंटित ड्यूटी": busy_duty_map_special.get(pno_k_special, "अवकाश / अन्य ड्यूटी")
+                            })
+                        st.dataframe(pd.DataFrame(busy_display_rows_special), use_container_width=True, hide_index=True)
+
+                df_special_employees['label_ui'] = (
+                    df_special_employees['emp_name'] + " (" +
+                    df_special_employees['designation'] + " | PNO: " +
+                    df_special_employees['pno_clean'] + ")"
+                )
+                df_available_special['label_ui'] = (
+                    df_available_special['emp_name'] + " (" +
+                    df_available_special['designation'] + " | PNO: " +
+                    df_available_special['pno_clean'] + ")"
+                )
+
+                ui_to_pno_map_special = dict(zip(df_special_employees['label_ui'], df_special_employees['pno_clean']))
+                ui_to_pno_map_avail_special = dict(zip(df_available_special['label_ui'], df_available_special['pno_clean']))
+                pno_to_data_map_special = df_special_employees.set_index('pno_clean').to_dict('index')
+
+                with st.form("special_duty_form_v1"):
+                    if available_count_special == 0:
+                        st.warning(f"⚠️ {special_date.strftime('%d-%m-%Y')} को इस थाने के सभी कर्मियों की ड्यूटी पहले से लग चुकी है।")
+                    else:
+                        st.info(f"📅 तिथि: **{special_date.strftime('%d-%m-%Y')}** | प्रकार: **{special_duty_main}** | ✅ **{available_count_special} कर्मी उपलब्ध हैं**")
+
+                    selected_ui_labels_special = st.multiselect(
+                        f"विशेष ड्यूटी हेतु कर्मी चुनें — उपलब्ध: {available_count_special} कर्मी",
+                        df_available_special['label_ui'].tolist(),
+                        key=f"special_staff_{st.session_state.multiselect_key_counter}",
+                        placeholder="यहाँ क्लिक करें और कर्मी खोजें..."
+                    )
+
+                    special_duty_desc = st.text_input(
+                        "अतिरिक्त विवरण",
+                        "",
+                        placeholder="उदा.: थाना मुख्यालय पर तैनाती",
+                        key="special_duty_desc"
+                    ).strip()
+
+                    bcol_sp1, bcol_sp2 = st.columns([1.5, 1.5])
+                    with bcol_sp1:
+                        btn_save_special = st.form_submit_button("💾 विशेष ड्यूटी लॉक करें", use_container_width=True)
+                    with bcol_sp2:
+                        btn_reset_special = st.form_submit_button("🔄 रीसेट करें", use_container_width=True)
+
+                    if btn_reset_special:
+                        st.session_state.multiselect_key_counter += 1
+                        st.info("✅ फॉर्म रीसेट हो गया!")
+                        st.rerun()
+
+                    if btn_save_special:
+                        if not selected_ui_labels_special:
+                            st.error("❌ कृपया कर्मचारियों का चयन करें।")
+                        else:
+                            conn_save_special = get_db_connection()
+                            if conn_save_special is not None:
+                                try:
+                                    cursor_save_special = conn_save_special.cursor()
+                                    cursor_save_special.execute("SET NAMES utf8mb4;")
+                                    full_duty_string = special_duty_main
+                                    if (special_is_officer or is_female_only_special_duty) and special_start_date and special_end_date:
+                                        start_dt = dt_module.datetime.combine(special_start_date, special_start_time or dt_module.time(8, 0))
+                                        end_dt = dt_module.datetime.combine(special_end_date, special_end_time or dt_module.time(20, 0))
+                                        full_duty_string += f" | {start_dt.strftime('%d-%m-%Y %H:%M')} से {end_dt.strftime('%d-%m-%Y %H:%M')}"
+                                    if special_duty_desc:
+                                        full_duty_string += f" - {special_duty_desc}"
+
+                                    inserted_counter_special = 0
+                                    for ui_item in selected_ui_labels_special:
+                                        t_pno_special = ui_to_pno_map_special.get(ui_item) or ui_to_pno_map_avail_special.get(ui_item)
+                                        if not t_pno_special:
+                                            continue
+                                        t_meta_special = pno_to_data_map_special[t_pno_special]
+
+                                        q_insert_special = """
+                                            INSERT INTO duty_allocations
+                                            (duty_date, pno_number, emp_name, rank_name, thana, duty_details, leave_from, leave_to)
+                                            VALUES (%s, %s, %s, %s, %s, %s, NULL, NULL)
+                                            ON DUPLICATE KEY UPDATE
+                                            duty_details=%s, thana=%s, emp_name=%s, rank_name=%s
+                                        """
+                                        cursor_save_special.execute(q_insert_special, [
+                                            special_date, t_pno_special, t_meta_special['emp_name'],
+                                            t_meta_special['designation'], assigned_thana, full_duty_string,
+                                            full_duty_string, assigned_thana,
+                                            t_meta_special['emp_name'], t_meta_special['designation']
+                                        ])
+                                        inserted_counter_special += 1
+
+                                    conn_save_special.commit()
+                                    cursor_save_special.close()
+                                    conn_save_special.close()
+
+                                    st.success(f"🎉 सफलता: {inserted_counter_special} जवानों की विशेष ड्यूटी {special_date.strftime('%d-%m-%Y')} के लिए लॉक हो गई।")
+
+                                    special_grid_conn = get_db_connection()
+                                    if special_grid_conn is not None:
+                                        try:
+                                            cursor_grid = special_grid_conn.cursor()
+                                            cursor_grid.execute("SET NAMES utf8mb4;")
+                                            q_special_grid = """
+                                                SELECT pno_number AS 'PNO', emp_name AS 'नाम', rank_name AS 'पदनाम',
+                                                       thana AS 'थाना', duty_details AS 'विशेष ड्यूटी'
+                                                FROM duty_allocations
+                                                WHERE duty_date = %s AND thana = %s
+                                            """
+                                            df_special_grid = pd.read_sql(q_special_grid, special_grid_conn, params=[special_date, assigned_thana])
+                                            cursor_grid.close()
+                                            special_grid_conn.close()
+                                            if not df_special_grid.empty:
+                                                def is_special_duty_row(text):
+                                                    text = str(text or "")
+                                                    return any(special_name in text for special_name in SPECIAL_DUTY_TYPES)
+                                                df_special_grid = df_special_grid[df_special_grid['विशेष ड्यूटी'].apply(is_special_duty_row)].copy()
+                                                if special_is_officer:
+                                                    df_special_grid = df_special_grid[
+                                                        df_special_grid['पदनाम'].astype(str).str.contains("उप निरीक्षक", case=False, na=False)
+                                                    ].copy()
+                                                if not df_special_grid.empty:
+                                                    st.markdown("#### 📋 इस तिथि की विशेष ड्यूटी ग्रिड")
+                                                    st.dataframe(df_special_grid.sort_values(by='नाम', kind='stable').reset_index(drop=True), use_container_width=True, hide_index=True)
+                                                else:
+                                                    st.info("📌 इस तिथि/थाने के लिए अभी कोई उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
+                                            else:
+                                                st.info("📌 इस तिथि/थाने के लिए अभी कोई उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
+                                        except Exception as ex_grid:
+                                            st.warning(f"विशेष ड्यूटी ग्रिड लोड नहीं हो सकी: {ex_grid}")
+                                            if special_grid_conn.is_connected():
+                                                special_grid_conn.close()
+
+                                    st.markdown("#### 📋 विशेष ड्यूटी लाइव ग्रिड")
+                                    special_live_conn = get_db_connection()
+                                    if special_live_conn is not None:
+                                        try:
+                                            cursor_live = special_live_conn.cursor()
+                                            cursor_live.execute("SET NAMES utf8mb4;")
+                                            q_special_live = """
+                                                SELECT duty_date AS 'तिथि', pno_number AS 'PNO', emp_name AS 'नाम', rank_name AS 'पदनाम',
+                                                       thana AS 'थाना', duty_details AS 'विशेष ड्यूटी'
+                                                FROM duty_allocations
+                                                WHERE thana = %s
+                                            """
+                                            df_special_live = pd.read_sql(q_special_live, special_live_conn, params=[assigned_thana])
+                                            cursor_live.close()
+                                            special_live_conn.close()
+                                            if not df_special_live.empty:
+                                                df_special_live = df_special_live[df_special_live['विशेष ड्यूटी'].apply(lambda text: any(special_name in str(text or "") for special_name in SPECIAL_DUTY_TYPES))].copy()
+                                                if special_is_officer:
+                                                    df_special_live = df_special_live[
+                                                        df_special_live['पदनाम'].astype(str).str.contains("उप निरीक्षक", case=False, na=False)
+                                                    ].copy()
+                                                if not df_special_live.empty:
+                                                    st.dataframe(df_special_live.sort_values(by='तिथि', kind='stable').reset_index(drop=True), use_container_width=True, hide_index=True)
+                                                else:
+                                                    st.info("📌 इस थाने के लिए अभी कोई उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
+                                            else:
+                                                st.info("📌 इस थाने के लिए अभी कोई उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
+                                        except Exception as ex_live:
+                                            st.warning(f"लाइव विशेष ड्यूटी ग्रिड लोड नहीं हो सकी: {ex_live}")
+                                            if special_live_conn.is_connected():
+                                                special_live_conn.close()
+
+                                    st.session_state.multiselect_key_counter += 1
+                                    time.sleep(0.3)
+                                    st.rerun()
+                                except Error as ex_save_special:
+                                    st.error(f"डेटाबेस राइटिंग विफलता: {ex_save_special}")
+                                    if conn_save_special.is_connected():
+                                        conn_save_special.close()
+
         # =====================================================================
         # THANA TAB 1: Manual Feeding — FULLY FIXED
         # =====================================================================
