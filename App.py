@@ -607,7 +607,19 @@ else:
                         df_live_duty = pd.read_sql(q_alloc, conn, params=alloc_params)
                         if 'PNO नंबर' in df_live_duty.columns:
                             df_live_duty['PNO नंबर'] = df_live_duty['PNO नंबर'].fillna(0).astype('Int64').astype(str).replace('<NA>', '').replace('0', '')
- 
+
+                        # ✅ FIX: विशेष ड्यूटी (संतरी/होमगार्ड/महिला हेल्पडेस्क आदि) को इस टैब से हटाएँ
+                        def is_special_duty_text_hq(text):
+                            text = str(text or "")
+                            return any(
+                                special_name in text
+                                for special_name in SPECIAL_DUTY_TYPES
+                                if special_name != "कृपया विशेष ड्यूटी का चयन करें"
+                            )
+
+                        if not df_live_duty.empty and 'आवंटित ड्यूटी विवरण' in df_live_duty.columns:
+                            df_live_duty = df_live_duty[~df_live_duty['आवंटित ड्यूटी विवरण'].apply(is_special_duty_text_hq)].copy()
+
                         thana_custom_sets = set()
                         try:
                             cursor_chk = conn.cursor()
@@ -1054,16 +1066,18 @@ else:
                             text = str(text or "")
                             return any(special_name in text for special_name in SPECIAL_DUTY_TYPES)
                         df_hq_special_view = df_hq_special_view[df_hq_special_view['विशेष ड्यूटी'].apply(is_special_duty_row_hq)].copy()
-                        df_hq_special_view = df_hq_special_view[
-                            df_hq_special_view['पदनाम'].astype(str).str.contains("उप निरीक्षक", case=False, na=False)
-                        ].copy()
+                        # ✅ FIX: अब सभी पदनामों (आरक्षी, मुख्य आरक्षी, उप निरीक्षक आदि) की
+                        # विशेष ड्यूटी सभी थानों से यहाँ दिखेगी — कोई पदनाम फ़िल्टर नहीं
                         if not df_hq_special_view.empty:
-                            st.success(f"✅ {len(df_hq_special_view)} उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड मिले।")
-                            st.dataframe(df_hq_special_view.sort_values(by='नाम', kind='stable').reset_index(drop=True), use_container_width=True, hide_index=True)
+                            st.success(f"✅ कुल {len(df_hq_special_view)} विशेष ड्यूटी रिकॉर्ड मिले।")
+                            st.dataframe(
+                                df_hq_special_view.sort_values(by=['थाना', 'नाम'], kind='stable').reset_index(drop=True),
+                                use_container_width=True, hide_index=True
+                            )
                         else:
-                            st.info("📌 चयनित तिथि/थाने के लिए कोई उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
+                            st.info("📌 चयनित तिथि/थाने के लिए कोई विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
                     else:
-                        st.info("📌 चयनित तिथि/थाने के लिए कोई उप-निरीक्षक विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
+                        st.info("📌 चयनित तिथि/थाने के लिए कोई विशेष ड्यूटी रिकॉर्ड नहीं मिला।")
                 except Exception as ex_hq_special_view:
                     st.error(f"विशेष ड्यूटी ग्रिड त्रुटि: {ex_hq_special_view}")
                     if conn_hq_special_view.is_connected():
