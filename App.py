@@ -2052,9 +2052,15 @@ else:
                     key="th_f_date_outer"
                 )
             with fd_col2:
+                # ✅ नई सुविधा: विशेष ड्यूटी टैब वाले सभी ड्यूटी प्रकार (संतरी, होमगार्ड,
+                # पी0आर0डी0, महिला हेल्पडेस्क, मेडिकल, दिवसाधिकारी आदि) अब यहाँ मैनुअल
+                # फीडिंग कैटेगरी में नहीं दिखेंगे — वे सिर्फ "⭐ विशेष ड्यूटी" टैब में रहेंगे।
+                MANUAL_FEEDING_DUTY_TYPES = [
+                    dt_item for dt_item in DUTY_TYPES if dt_item not in SPECIAL_DUTY_TYPES
+                ]
                 form_duty_main = st.selectbox(
                     "📋 ड्यूटी / अवकाश की कैटेगरी",
-                    DUTY_TYPES,
+                    MANUAL_FEEDING_DUTY_TYPES,
                     key="th_f_main_dt_outer"
                 )
  
@@ -2608,13 +2614,36 @@ else:
                         st.dataframe(df_excel, use_container_width=True)
  
                         if st.button("📋 ग्रिड में जोड़ें", key="btn_excel_to_grid", use_container_width=True):
+                            # ✅ नई सुविधा: "रात्रि गश्त" व "पिकेट/गश्त" ड्यूटी हेतु केवल
+                            # आरक्षी, मुख्य आरक्षी, उप निरीक्षक, निरीक्षक ही मान्य — महिला
+                            # आरक्षी/मुख्य आरक्षी/उप निरीक्षक/निरीक्षक तथा चालक (आरक्षी/मुख्य
+                            # आरक्षी) पदनाम की ऑटो-ड्यूटी इन दो ड्यूटी प्रकारों में नहीं लगेगी।
+                            RESTRICTED_PATROL_DUTY_TYPES = {"रात्रि गश्त", "पिकेट/गश्त"}
+                            EXCLUDED_DESIGNATIONS_FOR_PATROL = {
+                                "महिला आरक्षी", "महिला मुख्य आरक्षी",
+                                "महिला उप निरीक्षक", "महिला निरीक्षक",
+                                "आरक्षी (चालक)", "मुख्य आरक्षी (चालक)"
+                            }
+                            skipped_excel_rows = 0
+                            added_excel_rows = 0
                             for _, ex_row in df_excel.iterrows():
+                                ex_duty_type_val = str(ex_row['ड्यूटी_प्रकार']).strip()
+                                ex_rank_val = str(ex_row['पदनाम']).strip()
+                                if ex_duty_type_val in RESTRICTED_PATROL_DUTY_TYPES and ex_rank_val in EXCLUDED_DESIGNATIONS_FOR_PATROL:
+                                    skipped_excel_rows += 1
+                                    continue
                                 st.session_state.thana_points_list.append({
                                     "name": str(ex_row['प्वाइण्ट_नाम']).strip(),
-                                    "rank": str(ex_row['पदनाम']).strip(),
+                                    "rank": ex_rank_val,
                                     "count": int(ex_row['आवश्यक_संख्या'])
                                 })
-                            st.success("✅ सभी पॉइंट जोड़ दिए गए!")
+                                added_excel_rows += 1
+                            if skipped_excel_rows > 0:
+                                st.warning(
+                                    f"⚠️ {skipped_excel_rows} पंक्तियाँ छोड़ी गईं — 'रात्रि गश्त'/'पिकेट-गश्त' हेतु "
+                                    f"महिला/चालक पदनाम की ऑटो-ड्यूटी मान्य नहीं है।"
+                                )
+                            st.success(f"✅ {added_excel_rows} ड्यूटी पॉइंट ग्रिड में जोड़ दिए गए!")
                             st.rerun()
                     except Exception as e_xl:
                         st.error(f"❌ Excel त्रुटि: {e_xl}")
