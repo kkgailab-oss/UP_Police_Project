@@ -65,6 +65,31 @@ def norm_pno(v):
 
     return st.session_state[nav_key]
 
+def extract_duty_start_end(duty_details_text):
+    """
+    ड्यूटी विवरण में से 'DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM' पैटर्न निकालता है।
+    न मिले तो खाली स्ट्रिंग ("", "") लौटाता है।
+    """
+    import re
+    text = str(duty_details_text or "")
+    m = re.search(r'(\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2})\s+से\s+(\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2})', text)
+    if m:
+        return m.group(1), m.group(2)
+    return "", ""
+
+def strip_duty_datetime_range(duty_details_text):
+    """
+    सिर्फ डिस्प्ले के लिए — ड्यूटी विवरण में से '| DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM'
+    हिस्सा हटा देता है (क्योंकि यह अलग कॉलम में पहले से दिख रहा है)।
+    """
+    import re
+    text = str(duty_details_text or "")
+    text = re.sub(
+        r'\s*\|\s*\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2}\s+से\s+\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2}',
+        '', text
+    )
+    return text.strip()
+
 def categorize_duty_detail(duty_details_text, thana_custom_point_set=None, keyword_list=None):
     """
     ड्यूटी विवरण को 4 श्रेणियों में वर्गीकृत करता है:
@@ -1697,14 +1722,22 @@ else:
                 else:
                     st.warning(f"⚠️ {assigned_thana} में 'आरक्षी' पदनाम का कोई कर्मी पंजीकृत नहीं है।")
 
-                if special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty:
-                       st.markdown("#### ⏰ ड्यूटी समय-सीमा")
+            # ✅ नई सुविधा: डाक ड्यूटी / थाना प्रभारी हमराह ड्यूटी / जनशिकायत हेल्पडेस्क ड्यूटी /
+            # सी0सी0यू0 टीम / सी0पी0यू0 टीम — इनमें भी दो अलग-अलग दिनांक+समय (प्रारम्भ व समाप्ति) फील्ड आएँगे
+            is_dual_datetime_duty = special_duty_main in {
+                "डाक ड्यूटी", "थाना प्रभारी हमराह ड्यूटी", "जनशिकायत हेल्पडेस्क ड्यूटी",
+                "सी0सी0यू0 टीम", "सी0पी0यू0 टीम (कम्युनिटी पुलिसिंग यूनिट)"
+            }
+            if special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty or is_dual_datetime_duty:
+                st.markdown("#### ⏰ ड्यूटी समय-सीमा")
                 if is_female_only_special_duty:
                     st.info("📌 यह ड्यूटी केवल महिला कर्मियों के लिए है, इसलिए समय-सीमा भी दर्ज की जाएगी ताकि ड्यूटी समाप्त होने पर फिर से उपलब्ध दिखाया जा सके।")
                 elif is_homeguard_duty:
                     st.info("📌 होमगार्ड ड्यूटी हेतु केवल थाने में उपलब्ध होमगार्ड कर्मी दिखाए जा रहे हैं। कृपया समय-सीमा दर्ज करें।")
                 elif is_prd_duty:
                     st.info("📌 पी0आर0डी0 ड्यूटी हेतु केवल थाने में उपलब्ध पी0आर0डी0 कर्मी दिखाए जा रहे हैं। कृपया समय-सीमा दर्ज करें।")
+                elif is_dual_datetime_duty:
+                    st.info("📌 कृपया बताएं कि यह ड्यूटी किस तारीख को कितने बजे से शुरू होकर किस तारीख को कितने बजे तक रहेगी।")
                 sp_dt1, sp_dt2 = st.columns(2)
                 with sp_dt1:
                     special_start_date = st.date_input("प्रारम्भ तिथि", date.today(), key="special_start_date")
@@ -1717,6 +1750,17 @@ else:
                 special_end_date = special_date
                 special_start_time = None
                 special_end_time = None
+
+            # ✅ नई सुविधा: सम्बद्धता ड्यूटी — सिर्फ एक कैलेंडर (जब से सम्बद्ध हैं)
+            is_sambaddhata_duty = (special_duty_main == "सम्बद्धता ड्यूटी")
+            sambaddhata_since_date = None
+            if is_sambaddhata_duty:
+                st.markdown("#### 📅 सम्बद्धता तिथि")
+                sambaddhata_since_date = st.date_input(
+                    "जब से सम्बद्ध हैं, वह दिनांक चुनें",
+                    date.today(),
+                    key="sambaddhata_since_date"
+                )
 
             conn_special = get_db_connection()
             df_special_employees = pd.DataFrame()
@@ -1957,10 +2001,12 @@ else:
                                     cursor_save_special = conn_save_special.cursor()
                                     cursor_save_special.execute("SET NAMES utf8mb4;")
                                     full_duty_string = special_duty_main
-                                    if (special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty) and special_start_date and special_end_date:
+                                    if (special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty or is_dual_datetime_duty) and special_start_date and special_end_date:
                                         start_dt = dt_module.datetime.combine(special_start_date, special_start_time or dt_module.time(8, 0))
                                         end_dt = dt_module.datetime.combine(special_end_date, special_end_time or dt_module.time(20, 0))
                                         full_duty_string += f" | {start_dt.strftime('%d-%m-%Y %H:%M')} से {end_dt.strftime('%d-%m-%Y %H:%M')}"
+                                    elif is_sambaddhata_duty and sambaddhata_since_date:
+                                        full_duty_string += f" | जब से सम्बद्ध: {sambaddhata_since_date.strftime('%d-%m-%Y')}"
                                     if special_duty_desc:
                                         full_duty_string += f" - {special_duty_desc}"
 
@@ -3341,10 +3387,22 @@ else:
                             lambda x: categorize_duty_detail(x, thana_custom_pts, common_keywords_th)
                         )
 
-                        df_th_manual = df_today_all[df_today_all['__श्रेणी__'] == 'मैनुअल ड्यूटी'].drop(columns='__श्रेणी__')
-                        df_th_auto = df_today_all[df_today_all['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns='__श्रेणी__')
-                        df_th_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns='__श्रेणी__')
-                        df_th_special = df_today_all[df_today_all['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns='__श्रेणी__')
+                        # ✅ नई सुविधा: गैर-अवकाश ड्यूटी में "तारीख और समय से/तक" कॉलम
+                        def _extract_start_end_th(row):
+                            start_str, end_str = extract_duty_start_end(row['ड्यूटी विवरण'])
+                            if not start_str and row['__श्रेणी__'] == 'अवकाश':
+                                lf = row['अवकाश से']
+                                lt = row['अवकाश तक']
+                                start_str = lf.strftime('%d-%m-%Y') if lf and str(lf) not in ['None', 'NaT'] else ""
+                                end_str = lt.strftime('%d-%m-%Y') if lt and str(lt) not in ['None', 'NaT'] else ""
+                            return pd.Series([start_str, end_str])
+
+                        df_today_all[['तारीख और समय से', 'तारीख और समय तक']] = df_today_all.apply(_extract_start_end_th, axis=1)
+                        df_today_all['ड्यूटी विवरण'] = df_today_all['ड्यूटी विवरण'].apply(strip_duty_datetime_range)
+                        df_th_manual = df_today_all[df_today_all['__श्रेणी__'] == 'मैनुअल ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+                        df_th_auto = df_today_all[df_today_all['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+                        df_th_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns=['__श्रेणी__', 'तारीख और समय से', 'तारीख और समय तक'])
+                        df_th_special = df_today_all[df_today_all['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
 
                         st.markdown(
                             f"📊 **कुल आज: {len(df_today_all)}** | ✋ मैनुअल: **{len(df_th_manual)}** | "
@@ -3394,7 +3452,7 @@ else:
                                 st.info("⭐ आज कोई विशेष ड्यूटी दर्ज नहीं है।")
 
                         with th_live_t5:
-                            df_th_combined = df_today_all.rename(columns={'__श्रेणी__': 'श्रेणी'})
+                            df_th_combined = df_today_all.rename(columns={'__श्रेणी__': 'श्रेणी'}).drop(columns=['अवकाश से', 'अवकाश तक'])
                             cols_order_th = ['श्रेणी'] + [c for c in df_th_combined.columns if c != 'श्रेणी']
                             df_th_combined = df_th_combined[cols_order_th].sort_values(
                                 by=['श्रेणी', 'ड्यूटी विवरण'], kind='stable'
