@@ -250,10 +250,10 @@ st.markdown("""
 # =============================================================================
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+# DB_PASS = "Virajsri@2026"
+# DB_NAME = "balrampur_police"
+DB_PASS = "Virajsri2026"
+DB_NAME = "blr_police"
  
 def get_db_connection():
     try:
@@ -1874,13 +1874,12 @@ else:
                             if end_dt_candidate_special is not None and end_dt_candidate_special < datetime.now():
                                 continue
 
-                            if is_duty_conflicting_with_existing(
-                                existing_duty_date,
-                                existing_duty_details,
-                                special_date,
-                                datetime.combine(special_start_date, special_start_time or dt_module.time(0, 0)) if (special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty) else None,
-                                datetime.combine(special_end_date, special_end_time or dt_module.time(23, 59)) if (special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty) else None,
-                            ):
+                           # ✅ FIX: Excel/ऑटो-ड्यूटी वाला duty_details फॉर्मेट
+                            # is_duty_conflicting_with_existing (ओवरलैप जाँच) से सही मैच
+                            # नहीं हो पा रहा था, जिससे व्यस्त कर्मी भी "उपलब्ध" दिख रहा था।
+                            # अब सिर्फ तारीख-मैच + समय न बीतने के आधार पर ही व्यस्त मानेंगे।
+                            existing_date_only_sp = existing_duty_date.date() if isinstance(existing_duty_date, datetime) else existing_duty_date
+                            if existing_date_only_sp == special_date:
                                 busy_pnos_special.add(pno_k_special)
                                 busy_duty_entries_special.setdefault(pno_k_special, []).append(
                                     (existing_duty_date, existing_duty_details)
@@ -2197,39 +2196,36 @@ else:
                             r_details = row[1]
                             r_date = row[2]
 
-                            # ✅ FIX: यदि इस ड्यूटी का निर्धारित समय (जैसे 20:00) वर्तमान
-                            # समय से पहले ही बीत चुका है, तो कर्मी को व्यस्त सूची में शामिल
-                            # न करें — वह ऑटोमेटिक कर्मी/उपलब्ध सूची में वापस आ जाएगा।
-                            # ध्यान दें: अवकाश (छुट्टी) वाली ड्यूटी पर यह समय-चेक लागू नहीं
-                            # होता, क्योंकि अवकाश पूरे दिन/दिनों के लिए मान्य होता है।
+                           # ✅ FIX: अब अवकाश को भी समय-आधारित expiry जाँच में शामिल किया
+                            # गया है — क्योंकि अवकाश अब "DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM"
+                            # प्रारूप में सेव होता है (आंशिक-दिन अवकाश सहित)। समय बीतते ही
+                            # कर्मी अपने आप उपलब्ध सूची में वापस आ जाएगा।
                             end_dt_candidate_manual = None
-                            if "अवकाश" not in str(r_details or ""):
-                                full_dt_matches_manual = _re_manual.findall(
-                                    r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details or ""
+                            full_dt_matches_manual = _re_manual.findall(
+                                r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details or ""
+                            )
+                            if full_dt_matches_manual:
+                                last_date_str_m, last_time_str_m = full_dt_matches_manual[-1]
+                                try:
+                                    end_dt_candidate_manual = datetime.strptime(
+                                        f"{last_date_str_m} {last_time_str_m}", "%d-%m-%Y %H:%M"
+                                    )
+                                except Exception:
+                                    end_dt_candidate_manual = None
+                            else:
+                                time_only_matches_manual = _re_manual.findall(
+                                    r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details or ""
                                 )
-                                if full_dt_matches_manual:
-                                    last_date_str_m, last_time_str_m = full_dt_matches_manual[-1]
+                                if time_only_matches_manual and r_date:
+                                    last_h_m, last_m_m = time_only_matches_manual[-1]
                                     try:
-                                        end_dt_candidate_manual = datetime.strptime(
-                                            f"{last_date_str_m} {last_time_str_m}", "%d-%m-%Y %H:%M"
+                                        end_dt_candidate_manual = datetime.combine(
+                                            r_date, dt_module.time(int(last_h_m), int(last_m_m))
                                         )
                                     except Exception:
                                         end_dt_candidate_manual = None
-                                else:
-                                    time_only_matches_manual = _re_manual.findall(
-                                        r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details or ""
-                                    )
-                                    if time_only_matches_manual and r_date:
-                                        last_h_m, last_m_m = time_only_matches_manual[-1]
-                                        try:
-                                            end_dt_candidate_manual = datetime.combine(
-                                                r_date, dt_module.time(int(last_h_m), int(last_m_m))
-                                            )
-                                        except Exception:
-                                            end_dt_candidate_manual = None
                             if end_dt_candidate_manual is not None and end_dt_candidate_manual < datetime.now():
                                 continue
-
                             busy_pnos.add(pno_k)
                             busy_duty_entries_manual.setdefault(pno_k, []).append((r_date, r_details))
                         cursor_filter.close()
@@ -2296,7 +2292,8 @@ else:
                     df_available['designation'] + " | PNO: " +
                     df_available['pno_clean'] + ")"
                 )
- 
+
+                # ✅ FIX: t_pno lookup के लिए जरूरी maps — इनके बिना आगे 'ui_to_pno_map' NameError देता है
                 ui_to_pno_map = dict(zip(df_th_employees['label_ui'], df_th_employees['pno_clean']))
                 ui_to_pno_map_avail = dict(zip(df_available['label_ui'], df_available['pno_clean']))
                 pno_to_data_map = df_th_employees.set_index('pno_clean').to_dict('index')
@@ -2307,31 +2304,41 @@ else:
                 with st.form("th_manual_form_v6"):
                     if available_count == 0:
                         st.warning(f"⚠️ {form_date.strftime('%d-%m-%Y')} को इस थाने के सभी कर्मियों की ड्यूटी / अवकाश पहले से लग चुका है।")
-                    else:
-                        st.info(
-                            f"📅 ड्यूटी तारीख: **{form_date.strftime('%d-%m-%Y')}** | "
-                            f"कैटेगरी: **{form_duty_main}** | "
-                            f"✅ **{available_count} कर्मी उपलब्ध हैं**"
-                        )
- 
                     if is_leave_selected:
                         lc1, lc2 = st.columns(2)
                         with lc1:
-                            leave_start = st.date_input("अवकाश कब से", date.today(), key="l_start")
+                            leave_start = st.date_input(
+                                "अवकाश कब से",
+                                value=date.today(),
+                                min_value=date.today(),
+                                key="l_start_v1"
+                            )
+                            leave_start_time = st.time_input(
+                                "⏰ अवकाश प्रारम्भ समय", value=dt_module.time(0, 0), key="l_start_time_v1"
+                            )
+
                         with lc2:
-                            leave_end = st.date_input("अवकाश कब तक", date.today(), key="l_end")
+                            leave_end = st.date_input(
+                                "अवकाश कब तक",
+                                value=date.today(),
+                                min_value=date.today(),
+                                key="l_end_v1"
+                            )
+                            leave_end_time = st.time_input(
+                                "⏰ अवकाश समाप्ति समय", value=dt_module.time(23, 59), key="l_end_time_v1"
+                            )
+
+                        # ✅ समय-मान्यता जाँच (सिर्फ लाइव समय से पुराना समय रोकने के लिए)
+                        leave_time_valid = True
+                        if leave_start == date.today() and datetime.combine(leave_start, leave_start_time) < datetime.now():
+                            st.error("❌ प्रारम्भ समय वर्तमान (लाइव) समय से पहले का नहीं हो सकता। कृपया सही समय चुनें।")
+                            leave_time_valid = False
+
                         st.session_state['leave_start'] = leave_start
                         st.session_state['leave_end'] = leave_end
- 
-                        # ✅ सिर्फ df_available में से चुनें + dynamic key
-                        selected_ui_labels = st.multiselect(
-                            f"कर्मी का चयन करें (केवल 1) — उपलब्ध: {available_count} कर्मी",
-                            df_available['label_ui'].tolist(),
-                            max_selections=1,
-                            key=ms_key,
-                            placeholder="यहाँ क्लिक करें और कर्मी खोजें..."
-                        )
-                    else:
+                        st.session_state['leave_start_time'] = leave_start_time
+                        st.session_state['leave_end_time'] = leave_end_time
+                        st.session_state['leave_time_valid'] = leave_time_valid
                         # ✅ सिर्फ df_available में से चुनें + dynamic key
                         selected_ui_labels = st.multiselect(
                             f"ड्यूटी हेतु कर्मी चुनें — उपलब्ध: {available_count} कर्मी",
@@ -2392,6 +2399,9 @@ else:
                             st.error("❌ कृपया कर्मचारियों का चयन करें।")
                         else:
                             validation_passed = True
+                            if "अवकाश" in form_duty_main and not st.session_state.get('leave_time_valid', True):
+                                st.error("❌ कृपया ऊपर दिखाई गई अवकाश समय की त्रुटि पहले ठीक करें।")
+                                validation_passed = False
                             if form_duty_main in ["सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी"]:
                                 duty_duration = (
                                     (duty_hours_end.hour + duty_hours_end.minute / 60) -
@@ -2422,6 +2432,12 @@ else:
                                         if "अवकाश" in form_duty_main:
                                             l_start = st.session_state.get('leave_start', form_date)
                                             l_end = st.session_state.get('leave_end', form_date)
+                                            l_start_time = st.session_state.get('leave_start_time', dt_module.time(0, 0))
+                                            l_end_time = st.session_state.get('leave_end_time', dt_module.time(23, 59))
+                                            full_duty_string += (
+                                                f" | {datetime.combine(l_start, l_start_time).strftime('%d-%m-%Y %H:%M')} से "
+                                                f"{datetime.combine(l_end, l_end_time).strftime('%d-%m-%Y %H:%M')}"
+                                            )
                                         else:
                                             l_start = l_end = form_date
  
@@ -2574,54 +2590,148 @@ else:
             with st.expander("📥 Excel फाइल अपलोड करें", expanded=False):
                 st.markdown("""
                 <div style='background:#e8f4f8; padding:10px; border-radius:6px; color:#000;'>
-                <b>📋 Excel Format:</b><br>
-                Col 1: ड्यूटी_प्रकार | Col 2: प्वाइण्ट_नाम | Col 3: पदनाम | Col 4: आवश्यक_संख्या
+                <b>📋 Excel Format (कुल 10 कॉलम, सभी अनिवार्य):</b><br>
+                Col 1: क्रम_सं | Col 2: ड्यूटी_प्रकार | Col 3: ड्यूटी_प्वाइंट | Col 4: ड्यूटी_विवरण<br>
+                Col 5: पदनाम | Col 6: कर्मी_संख्या | Col 7: तारीख_से (DD-MM-YYYY) | Col 8: समय_से (HH:MM)<br>
+                Col 9: तारीख_तक (DD-MM-YYYY) | Col 10: समय_तक (HH:MM)
                 </div>
                 """, unsafe_allow_html=True)
- 
-                uploaded_excel = st.file_uploader("Excel (.xlsx) फाइल चुनें", type=["xlsx"], key="excel_duty_upload")
- 
+
+                uploaded_excel = st.file_uploader("Excel (.xlsm) फाइल चुनें", type=["xlsm"], key="excel_duty_upload")
+
                 if uploaded_excel is not None:
                     try:
-                        df_excel = pd.read_excel(uploaded_excel)
-                        df_excel.columns = ['ड्यूटी_प्रकार', 'प्वाइण्ट_नाम', 'पदनाम', 'आवश्यक_संख्या']
-                        df_excel = df_excel.dropna(subset=['प्वाइण्ट_नाम', 'पदनाम', 'आवश्यक_संख्या'])
-                        df_excel['आवश्यक_संख्या'] = df_excel['आवश्यक_संख्या'].astype(int)
-                        st.success(f"✅ {len(df_excel)} ड्यूटी पॉइंट लोड हो गए!")
-                        st.dataframe(df_excel, use_container_width=True)
- 
-                        if st.button("📋 ग्रिड में जोड़ें", key="btn_excel_to_grid", use_container_width=True):
-                            # ✅ नई सुविधा: "रात्रि गश्त" व "पिकेट/गश्त" ड्यूटी हेतु केवल
-                            # आरक्षी, मुख्य आरक्षी, उप निरीक्षक, निरीक्षक ही मान्य — महिला
-                            # आरक्षी/मुख्य आरक्षी/उप निरीक्षक/निरीक्षक तथा चालक (आरक्षी/मुख्य
-                            # आरक्षी) पदनाम की ऑटो-ड्यूटी इन दो ड्यूटी प्रकारों में नहीं लगेगी।
-                            RESTRICTED_PATROL_DUTY_TYPES = {"रात्रि गश्त", "पिकेट/गश्त"}
-                            EXCLUDED_DESIGNATIONS_FOR_PATROL = {
-                                "महिला आरक्षी", "महिला मुख्य आरक्षी",
-                                "महिला उप निरीक्षक", "महिला निरीक्षक",
-                                "आरक्षी (चालक)", "मुख्य आरक्षी (चालक)"
-                            }
-                            skipped_excel_rows = 0
-                            added_excel_rows = 0
-                            for _, ex_row in df_excel.iterrows():
-                                ex_duty_type_val = str(ex_row['ड्यूटी_प्रकार']).strip()
-                                ex_rank_val = str(ex_row['पदनाम']).strip()
-                                if ex_duty_type_val in RESTRICTED_PATROL_DUTY_TYPES and ex_rank_val in EXCLUDED_DESIGNATIONS_FOR_PATROL:
-                                    skipped_excel_rows += 1
+                        df_excel_raw = pd.read_excel(uploaded_excel)
+                        if df_excel_raw.shape[1] < 10:
+                            st.error("❌ Excel फाइल में कुल 10 कॉलम होने अनिवार्य हैं। कृपया निर्धारित प्रारूप में फाइल दोबारा तैयार करें।")
+                        else:
+                            df_excel_raw = df_excel_raw.iloc[:, :10].copy()
+                            df_excel_raw.columns = [
+                                'क्रम_सं', 'ड्यूटी_प्रकार', 'ड्यूटी_प्वाइंट', 'ड्यूटी_विवरण',
+                                'पदनाम', 'कर्मी_संख्या', 'तारीख_से', 'समय_से', 'तारीख_तक', 'समय_तक'
+                            ]
+
+                            def _parse_excel_date_only(val):
+                                if pd.isna(val):
+                                    return None
+                                if isinstance(val, (pd.Timestamp, datetime)):
+                                    return (val.to_pydatetime() if isinstance(val, pd.Timestamp) else val).date()
+                                if isinstance(val, date) and not isinstance(val, datetime):
+                                    return val
+                                val_str = str(val).strip()
+                                if not val_str:
+                                    return None
+                                try:
+                                    return datetime.strptime(val_str, "%d-%m-%Y").date()
+                                except Exception:
+                                    return None
+
+                            def _parse_excel_time_only(val):
+                                if pd.isna(val):
+                                    return None
+                                if isinstance(val, dt_module.time):
+                                    return val
+                                if isinstance(val, (pd.Timestamp, datetime)):
+                                    return (val.to_pydatetime() if isinstance(val, pd.Timestamp) else val).time()
+                                val_str = str(val).strip()
+                                if not val_str:
+                                    return None
+                                for fmt_try in ("%H:%M", "%H:%M:%S"):
+                                    try:
+                                        return datetime.strptime(val_str, fmt_try).time()
+                                    except Exception:
+                                        continue
+                                return None
+
+                            def _combine_excel_dt(date_val, time_val):
+                                d_part = _parse_excel_date_only(date_val)
+                                t_part = _parse_excel_time_only(time_val)
+                                if d_part is None or t_part is None:
+                                    return None
+                                return datetime.combine(d_part, t_part)
+
+                            row_errors = []
+                            for ex_idx, ex_row in df_excel_raw.iterrows():
+                                crm_val = ex_row['क्रम_सं']
+                                crm_label = str(crm_val).strip() if not pd.isna(crm_val) else f"पंक्ति {ex_idx + 2}"
+
+                                if pd.isna(crm_val) or str(crm_val).strip() == "":
+                                    row_errors.append(f"पंक्ति {ex_idx + 2} पर 'क्रम_सं' खाली है — कृपया क्रम संख्या भरें।")
                                     continue
-                                st.session_state.thana_points_list.append({
-                                    "name": str(ex_row['प्वाइण्ट_नाम']).strip(),
-                                    "rank": ex_rank_val,
-                                    "count": int(ex_row['आवश्यक_संख्या'])
-                                })
-                                added_excel_rows += 1
-                            if skipped_excel_rows > 0:
-                                st.warning(
-                                    f"⚠️ {skipped_excel_rows} पंक्तियाँ छोड़ी गईं — 'रात्रि गश्त'/'पिकेट-गश्त' हेतु "
-                                    f"महिला/चालक पदनाम की ऑटो-ड्यूटी मान्य नहीं है।"
-                                )
-                            st.success(f"✅ {added_excel_rows} ड्यूटी पॉइंट ग्रिड में जोड़ दिए गए!")
-                            st.rerun()
+                                if pd.isna(ex_row['ड्यूटी_प्रकार']) or str(ex_row['ड्यूटी_प्रकार']).strip() == "":
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'ड्यूटी_प्रकार' खाली है — कृपया सही प्रारूप में भरें।")
+                                if pd.isna(ex_row['ड्यूटी_प्वाइंट']) or str(ex_row['ड्यूटी_प्वाइंट']).strip() == "":
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'ड्यूटी_प्वाइंट' खाली है — कृपया सही प्रारूप में भरें।")
+                                if pd.isna(ex_row['ड्यूटी_विवरण']) or str(ex_row['ड्यूटी_विवरण']).strip() == "":
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'ड्यूटी_विवरण' खाली है — कृपया सही प्रारूप में भरें।")
+                                if pd.isna(ex_row['पदनाम']) or str(ex_row['पदनाम']).strip() == "":
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'पदनाम' खाली है — कृपया सही प्रारूप में भरें।")
+
+                                cnt_val = ex_row['कर्मी_संख्या']
+                                if pd.isna(cnt_val) or str(cnt_val).strip() == "":
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'कर्मी_संख्या' खाली है — कृपया संख्या भरें।")
+                                else:
+                                    try:
+                                        if int(float(str(cnt_val).strip())) <= 0:
+                                            row_errors.append(f"क्रम संख्या {crm_label} पर 'कर्मी_संख्या' 1 या उससे अधिक होनी चाहिए।")
+                                    except Exception:
+                                        row_errors.append(f"क्रम संख्या {crm_label} पर 'कर्मी_संख्या' सही प्रारूप (संख्या) में नहीं है।")
+
+                                dt_start = _combine_excel_dt(ex_row['तारीख_से'], ex_row['समय_से'])
+                                dt_end = _combine_excel_dt(ex_row['तारीख_तक'], ex_row['समय_तक'])
+                                if dt_start is None:
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'तारीख_से'/'समय_से' खाली/गलत प्रारूप में है — कृपया तारीख DD-MM-YYYY व समय HH:MM प्रारूप में भरें।")
+                                if dt_end is None:
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'तारीख_तक'/'समय_तक' खाली/गलत प्रारूप में है — कृपया तारीख DD-MM-YYYY व समय HH:MM प्रारूप में भरें।")
+                                if dt_start is not None and dt_end is not None and dt_end <= dt_start:
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'तारीख_तक/समय_तक', 'तारीख_से/समय_से' के बाद का होना चाहिए।")
+
+                            if row_errors:
+                                st.error("❌ Excel फाइल अपलोड नहीं हो सकी — कृपया निम्न त्रुटियाँ सुधारकर पुनः अपलोड करें:")
+                                for err_msg in row_errors:
+                                    st.warning(f"⚠️ {err_msg}")
+                            else:
+                                df_excel = df_excel_raw.copy()
+                                df_excel['कर्मी_संख्या'] = df_excel['कर्मी_संख्या'].apply(lambda v: int(float(str(v).strip())))
+                                st.success(f"✅ {len(df_excel)} ड्यूटी पॉइंट सही प्रारूप में लोड हो गए!")
+                                st.dataframe(df_excel, use_container_width=True)
+
+                                if st.button("📋 ग्रिड में जोड़ें", key="btn_excel_to_grid", use_container_width=True):
+                                    # ✅ नई सुविधा: "रात्रि गश्त" व "पिकेट/गश्त" ड्यूटी हेतु केवल
+                                    # आरक्षी, मुख्य आरक्षी, उप निरीक्षक, निरीक्षक ही मान्य — महिला
+                                    # आरक्षी/मुख्य आरक्षी/उप निरीक्षक/निरीक्षक तथा चालक (आरक्षी/मुख्य
+                                    # आरक्षी) पदनाम की ऑटो-ड्यूटी इन दो ड्यूटी प्रकारों में नहीं लगेगी।
+                                    RESTRICTED_PATROL_DUTY_TYPES = {"रात्रि गश्त", "पिकेट/गश्त"}
+                                    EXCLUDED_DESIGNATIONS_FOR_PATROL = {
+                                        "महिला आरक्षी", "महिला मुख्य आरक्षी",
+                                        "महिला उप निरीक्षक", "महिला निरीक्षक",
+                                        "आरक्षी (चालक)", "मुख्य आरक्षी (चालक)"
+                                    }
+                                    skipped_excel_rows = 0
+                                    added_excel_rows = 0
+                                    for _, ex_row in df_excel.iterrows():
+                                        ex_duty_type_val = str(ex_row['ड्यूटी_प्रकार']).strip()
+                                        ex_rank_val = str(ex_row['पदनाम']).strip()
+                                        if ex_duty_type_val in RESTRICTED_PATROL_DUTY_TYPES and ex_rank_val in EXCLUDED_DESIGNATIONS_FOR_PATROL:
+                                            skipped_excel_rows += 1
+                                            continue
+                                        st.session_state.thana_points_list.append({
+                                            "name": str(ex_row['ड्यूटी_प्वाइंट']).strip(),
+                                            "rank": ex_rank_val,
+                                            "count": int(ex_row['कर्मी_संख्या']),
+                                            "duty_type": ex_duty_type_val,
+                                            "desc": str(ex_row['ड्यूटी_विवरण']).strip(),
+                                            "start_dt": _combine_excel_dt(ex_row['तारीख_से'], ex_row['समय_से']),
+                                            "end_dt": _combine_excel_dt(ex_row['तारीख_तक'], ex_row['समय_तक'])
+                                        })
+                                        added_excel_rows += 1
+                                    if skipped_excel_rows > 0:
+                                        st.warning(
+                                            f"⚠️ {skipped_excel_rows} पंक्तियाँ छोड़ी गईं — 'रात्रि गश्त'/'पिकेट-गश्त' हेतु "
+                                            f"महिला/चालक पदनाम की ऑटो-ड्यूटी मान्य नहीं है।"
+                                        )
+                                    st.success(f"✅ {added_excel_rows} ड्यूटी पॉइंट ग्रिड में जोड़ दिए गए!")
+                                    st.rerun()
                     except Exception as e_xl:
                         st.error(f"❌ Excel त्रुटि: {e_xl}")
  
@@ -2790,7 +2900,19 @@ else:
                                             req_rk = t_pt["rank"]
                                             req_ct = t_pt["count"]
                                             req_nm = t_pt["name"]
- 
+
+                                            # ✅ नई सुविधा: Excel से अपलोड किए गए पॉइंट में ड्यूटी
+                                            # प्रकार, विवरण व समय-सीमा (कब से - तक) जुड़ी होती है —
+                                            # यह duty_details में जुड़ेगी ताकि समय बीतते ही कर्मी
+                                            # स्वतः उपलब्ध सूची में वापस आ जाए (चाहे उसी दिन क्यों न हो)।
+                                            if t_pt.get("start_dt") and t_pt.get("end_dt"):
+                                                req_nm = (
+                                                    f"{t_pt.get('duty_type', '')} | {req_nm}"
+                                                    f"{(' - ' + t_pt['desc']) if t_pt.get('desc') else ''} | "
+                                                    f"{t_pt['start_dt'].strftime('%d-%m-%Y %H:%M')} से "
+                                                    f"{t_pt['end_dt'].strftime('%d-%m-%Y %H:%M')}"
+                                                )
+
                                             df_l_matched = df_l_shuffled[df_l_shuffled['designation'] == req_rk]
                                             if len(df_l_matched) >= req_ct:
                                                 df_l_selected = df_l_matched.head(req_ct)
@@ -3347,6 +3469,7 @@ else:
                     st.warning(f"अनुरोध इतिहास लोड त्रुटि: {e_my_req}")
                     if conn_my_req.is_connected(): conn_my_req.close()
                     # =====================================================================
+        # =====================================================================
         # THANA TAB 7: आज की ड्यूटी स्थिति (लाइव)
         # =====================================================================
         with thana_tab7:
@@ -3368,15 +3491,24 @@ else:
                     except Exception:
                         pass
 
+                    # ✅ FIX: सिर्फ "आज" की तारीख नहीं, "कल" की तारीख वाले रिकॉर्ड भी लाएँ —
+                    # क्योंकि रात 12 बजे के बाद तक चलने वाली ड्यूटी (जैसे संतरी, रात्रि अधिकारी
+                    # आदि) का duty_date कॉलम अक्सर "कल" की तारीख पर सेव होता है, भले ही उसका
+                    # समय आज सुबह तक हो। असली फ़ैसला नीचे समय-आधारित फ़िल्टर से होगा।
                     q_today_all = """
-                        SELECT emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
+                        SELECT duty_date AS '__duty_date__',
+                               emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
                                duty_details AS 'ड्यूटी विवरण',
                                leave_from AS 'अवकाश से', leave_to AS 'अवकाश तक'
                         FROM duty_allocations
-                        WHERE duty_date = %s AND thana = %s
+                        WHERE duty_date IN (%s, %s) AND thana = %s
                         ORDER BY rank_name, emp_name
                     """
-                    df_today_all = pd.read_sql(q_today_all, conn_top, params=[date.today(), assigned_thana])
+                    yesterday_date_live_th = date.today() - dt_module.timedelta(days=1)
+                    df_today_all = pd.read_sql(
+                        q_today_all, conn_top,
+                        params=[date.today(), yesterday_date_live_th, assigned_thana]
+                    )
                     conn_top.close()
 
                     if df_today_all.empty:
@@ -3387,79 +3519,143 @@ else:
                             lambda x: categorize_duty_detail(x, thana_custom_pts, common_keywords_th)
                         )
 
-                        # ✅ नई सुविधा: गैर-अवकाश ड्यूटी में "तारीख और समय से/तक" कॉलम
-                        def _extract_start_end_th(row):
-                            start_str, end_str = extract_duty_start_end(row['ड्यूटी विवरण'])
-                            if not start_str and row['__श्रेणी__'] == 'अवकाश':
-                                lf = row['अवकाश से']
-                                lt = row['अवकाश तक']
-                                start_str = lf.strftime('%d-%m-%Y') if lf and str(lf) not in ['None', 'NaT'] else ""
-                                end_str = lt.strftime('%d-%m-%Y') if lt and str(lt) not in ['None', 'NaT'] else ""
-                            return pd.Series([start_str, end_str])
+                        # ✅ FIX: यह फ़ंक्शन तय करता है कि कोई रिकॉर्ड "आज के लिए अभी प्रासंगिक"
+                        # है या नहीं — चाहे उसका duty_date आज का हो या कल का।
+                        # - अवकाश: सिर्फ तभी दिखाएं जब duty_date ठीक आज का हो (अवकाश रोज़ के
+                        #   हिसाब से अलग-अलग row में सेव होता है, इसलिए कल वाला रिकॉर्ड आज पर
+                        #   लागू नहीं होता)।
+                        # - अन्य सभी: ड्यूटी विवरण में से आख़िरी समय निकालकर देखें कि वह समय
+                        #   अभी (अभी के पल) से आगे है या नहीं — आगे है तो अभी भी लाइव है,
+                        #   बीत चुका है तो हटा दें (इतिहास "डेट रेंज रिपोर्ट" टैब में देखें)।
+                        import re as _re_live_th
+                        now_dt_live_th = datetime.now()
 
-                        df_today_all[['तारीख और समय से', 'तारीख और समय तक']] = df_today_all.apply(_extract_start_end_th, axis=1)
-                        df_today_all['ड्यूटी विवरण'] = df_today_all['ड्यूटी विवरण'].apply(strip_duty_datetime_range)
-                        df_th_manual = df_today_all[df_today_all['__श्रेणी__'] == 'मैनुअल ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
-                        df_th_auto = df_today_all[df_today_all['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
-                        df_th_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns=['__श्रेणी__', 'तारीख और समय से', 'तारीख और समय तक'])
-                        df_th_special = df_today_all[df_today_all['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+                        def _is_duty_relevant_today(row):
+                            row_date_raw = row['__duty_date__']
+                            row_date_only = row_date_raw.date() if isinstance(row_date_raw, datetime) else row_date_raw
 
-                        st.markdown(
-                            f"📊 **कुल आज: {len(df_today_all)}** | ✋ मैनुअल: **{len(df_th_manual)}** | "
-                            f"🤖 ऑटो: **{len(df_th_auto)}** | 🏖️ अवकाश: **{len(df_th_leave)}** | "
-                            f"⭐ विशेष: **{len(df_th_special)}**"
-                        )
-                        st.markdown("---")
-
-                        th_live_t1, th_live_t2, th_live_t3, th_live_t4, th_live_t5 = st.tabs([
-                            f"✋ मैनुअल ({len(df_th_manual)})",
-                            f"🤖 ऑटो-ड्यूटी ({len(df_th_auto)})",
-                            f"🏖️ अवकाश ({len(df_th_leave)})",
-                            f"⭐ विशेष ड्यूटी ({len(df_th_special)})",
-                            f"📊 संयुक्त सूची ({len(df_today_all)})"
-                        ])
-
-                        with th_live_t1:
-                            if not df_th_manual.empty:
-                                df_m2 = df_th_manual.sort_values(by='ड्यूटी विवरण', kind='stable').reset_index(drop=True)
-                                df_m2.insert(0, 'क्रम सं.', range(1, len(df_m2) + 1))
-                                st.dataframe(df_m2, use_container_width=True, hide_index=True)
+                            # ✅ FIX: अवकाश को अब अलग मत मानिए — अवकाश भी अब
+                            # "DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM" प्रारूप में सेव होता
+                            # है, इसलिए नीचे का सामान्य समय-आधारित लॉजिक ही चलेगा। पुराने
+                            # (समय-रहित) अवकाश रिकॉर्ड के लिए नीचे fallback तारीख-आधारित
+                            # ही रहेगा, ताकि पुराना डेटा टूटे नहीं।
+                            text = str(row['ड्यूटी विवरण'] or "")
+                            end_dt_val = None
+                            full_dt_matches = _re_live_th.findall(
+                                r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', text
+                            )
+                            if full_dt_matches:
+                                last_date_str, last_time_str = full_dt_matches[-1]
+                                try:
+                                    end_dt_val = datetime.strptime(
+                                        f"{last_date_str} {last_time_str}", "%d-%m-%Y %H:%M"
+                                    )
+                                except Exception:
+                                    end_dt_val = None
                             else:
-                                st.info("✋ आज कोई मैनुअल ड्यूटी नहीं लगी है।")
+                                time_only_matches = _re_live_th.findall(
+                                    r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', text
+                                )
+                                if time_only_matches:
+                                    last_h, last_m = time_only_matches[-1]
+                                    try:
+                                        end_dt_val = datetime.combine(
+                                            row_date_only, dt_module.time(int(last_h), int(last_m))
+                                        )
+                                    except Exception:
+                                        end_dt_val = None
 
-                        with th_live_t2:
-                            if not df_th_auto.empty:
-                                df_a2 = df_th_auto.sort_values(by='ड्यूटी विवरण', kind='stable').reset_index(drop=True)
-                                df_a2.insert(0, 'क्रम सं.', range(1, len(df_a2) + 1))
-                                st.dataframe(df_a2, use_container_width=True, hide_index=True)
-                            else:
-                                st.info("🤖 आज कोई ऑटो-ड्यूटी नहीं लगी है।")
+                            if end_dt_val is None:
+                                # कोई समय नहीं मिल पाया (पुराना रिकॉर्ड) — सुरक्षित तरीका:
+                                # सिर्फ आज की तारीख वाला रिकॉर्ड ही दिखाएँ।
+                                return row_date_only == date.today()
 
-                        with th_live_t3:
-                            if not df_th_leave.empty:
-                                df_l2 = df_th_leave.sort_values(by='कर्मी का नाम', kind='stable').reset_index(drop=True)
-                                df_l2.insert(0, 'क्रम सं.', range(1, len(df_l2) + 1))
-                                st.dataframe(df_l2, use_container_width=True, hide_index=True)
-                            else:
-                                st.info("🏖️ आज कोई कर्मी अवकाश पर नहीं है।")
+                            return end_dt_val >= now_dt_live_th
 
-                        with th_live_t4:
-                            if not df_th_special.empty:
-                                df_s2 = df_th_special.sort_values(by='कर्मी का नाम', kind='stable').reset_index(drop=True)
-                                df_s2.insert(0, 'क्रम सं.', range(1, len(df_s2) + 1))
-                                st.dataframe(df_s2, use_container_width=True, hide_index=True)
-                            else:
-                                st.info("⭐ आज कोई विशेष ड्यूटी दर्ज नहीं है।")
+                        df_today_all = df_today_all[
+                            df_today_all.apply(_is_duty_relevant_today, axis=1)
+                        ].reset_index(drop=True)
+                        df_today_all = df_today_all.drop(columns=['__duty_date__'])
 
-                        with th_live_t5:
-                            df_th_combined = df_today_all.rename(columns={'__श्रेणी__': 'श्रेणी'}).drop(columns=['अवकाश से', 'अवकाश तक'])
-                            cols_order_th = ['श्रेणी'] + [c for c in df_th_combined.columns if c != 'श्रेणी']
-                            df_th_combined = df_th_combined[cols_order_th].sort_values(
-                                by=['श्रेणी', 'ड्यूटी विवरण'], kind='stable'
-                            ).reset_index(drop=True)
-                            df_th_combined.insert(0, 'क्रम सं.', range(1, len(df_th_combined) + 1))
-                            st.markdown(f"📊 **संयुक्त (सभी श्रेणी) सूची — {assigned_thana}, आज तक**")
-                            st.dataframe(df_th_combined, use_container_width=True, hide_index=True)
+                        if df_today_all.empty:
+                            st.info(
+                                "ℹ️ आज की सभी ड्यूटी का समय पूरा हो चुका है — सभी कर्मी अब उपलब्ध "
+                                "सूची में हैं। पुराना रिकॉर्ड 'डेट रेंज रिपोर्ट' टैब में देखें।"
+                            )
+                        else:
+                            # ✅ नई सुविधा: गैर-अवकाश ड्यूटी में "तारीख और समय से/तक" कॉलम
+                            def _extract_start_end_th(row):
+                                start_str, end_str = extract_duty_start_end(row['ड्यूटी विवरण'])
+                                if not start_str and row['__श्रेणी__'] == 'अवकाश':
+                                    lf = row['अवकाश से']
+                                    lt = row['अवकाश तक']
+                                    start_str = lf.strftime('%d-%m-%Y') if lf and str(lf) not in ['None', 'NaT'] else ""
+                                    end_str = lt.strftime('%d-%m-%Y') if lt and str(lt) not in ['None', 'NaT'] else ""
+                                return pd.Series([start_str, end_str])
+
+                            df_today_all[['तारीख और समय से', 'तारीख और समय तक']] = df_today_all.apply(_extract_start_end_th, axis=1)
+                            df_today_all['ड्यूटी विवरण'] = df_today_all['ड्यूटी विवरण'].apply(strip_duty_datetime_range)
+                            df_th_manual = df_today_all[df_today_all['__श्रेणी__'] == 'मैनुअल ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+                            df_th_auto = df_today_all[df_today_all['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+                            df_th_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns=['__श्रेणी__', 'तारीख और समय से', 'तारीख और समय तक'])
+                            df_th_special = df_today_all[df_today_all['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+
+                            st.markdown(
+                                f"📊 **कुल आज: {len(df_today_all)}** | ✋ मैनुअल: **{len(df_th_manual)}** | "
+                                f"🤖 ऑटो: **{len(df_th_auto)}** | 🏖️ अवकाश: **{len(df_th_leave)}** | "
+                                f"⭐ विशेष: **{len(df_th_special)}**"
+                            )
+                            st.markdown("---")
+
+                            th_live_t1, th_live_t2, th_live_t3, th_live_t4, th_live_t5 = st.tabs([
+                                f"✋ मैनुअल ({len(df_th_manual)})",
+                                f"🤖 ऑटो-ड्यूटी ({len(df_th_auto)})",
+                                f"🏖️ अवकाश ({len(df_th_leave)})",
+                                f"⭐ विशेष ड्यूटी ({len(df_th_special)})",
+                                f"📊 संयुक्त सूची ({len(df_today_all)})"
+                            ])
+
+                            with th_live_t1:
+                                if not df_th_manual.empty:
+                                    df_m2 = df_th_manual.sort_values(by='ड्यूटी विवरण', kind='stable').reset_index(drop=True)
+                                    df_m2.insert(0, 'क्रम सं.', range(1, len(df_m2) + 1))
+                                    st.dataframe(df_m2, use_container_width=True, hide_index=True)
+                                else:
+                                    st.info("✋ आज कोई मैनुअल ड्यूटी नहीं लगी है।")
+
+                            with th_live_t2:
+                                if not df_th_auto.empty:
+                                    df_a2 = df_th_auto.sort_values(by='ड्यूटी विवरण', kind='stable').reset_index(drop=True)
+                                    df_a2.insert(0, 'क्रम सं.', range(1, len(df_a2) + 1))
+                                    st.dataframe(df_a2, use_container_width=True, hide_index=True)
+                                else:
+                                    st.info("🤖 आज कोई ऑटो-ड्यूटी नहीं लगी है।")
+
+                            with th_live_t3:
+                                if not df_th_leave.empty:
+                                    df_l2 = df_th_leave.sort_values(by='कर्मी का नाम', kind='stable').reset_index(drop=True)
+                                    df_l2.insert(0, 'क्रम सं.', range(1, len(df_l2) + 1))
+                                    st.dataframe(df_l2, use_container_width=True, hide_index=True)
+                                else:
+                                    st.info("🏖️ आज कोई कर्मी अवकाश पर नहीं है।")
+
+                            with th_live_t4:
+                                if not df_th_special.empty:
+                                    df_s2 = df_th_special.sort_values(by='कर्मी का नाम', kind='stable').reset_index(drop=True)
+                                    df_s2.insert(0, 'क्रम सं.', range(1, len(df_s2) + 1))
+                                    st.dataframe(df_s2, use_container_width=True, hide_index=True)
+                                else:
+                                    st.info("⭐ आज कोई विशेष ड्यूटी दर्ज नहीं है।")
+
+                            with th_live_t5:
+                                df_th_combined = df_today_all.rename(columns={'__श्रेणी__': 'श्रेणी'}).drop(columns=['अवकाश से', 'अवकाश तक'])
+                                cols_order_th = ['श्रेणी'] + [c for c in df_th_combined.columns if c != 'श्रेणी']
+                                df_th_combined = df_th_combined[cols_order_th].sort_values(
+                                    by=['श्रेणी', 'ड्यूटी विवरण'], kind='stable'
+                                ).reset_index(drop=True)
+                                df_th_combined.insert(0, 'क्रम सं.', range(1, len(df_th_combined) + 1))
+                                st.markdown(f"📊 **संयुक्त (सभी श्रेणी) सूची — {assigned_thana}, आज तक**")
+                                st.dataframe(df_th_combined, use_container_width=True, hide_index=True)
 
             except Exception as e_top:
                 st.warning(f"⚠️ ड्यूटी स्थिति लोड में त्रुटि: {e_top}")
