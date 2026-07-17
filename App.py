@@ -250,10 +250,10 @@ st.markdown("""
 # =============================================================================
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+# DB_PASS = "Virajsri@2026"
+# DB_NAME = "balrampur_police"
+DB_PASS = "Virajsri2026"
+DB_NAME = "blr_police"
  
 def get_db_connection():
     try:
@@ -568,9 +568,15 @@ else:
  
     st.markdown("<br>", unsafe_allow_html=True)
  
-    col_main_title, col_logout_panel = st.columns([8, 2])
+    col_main_title, col_refresh_panel, col_logout_panel = st.columns([7, 1.5, 1.5])
     with col_main_title:
         st.markdown("### <span style='color:#002147;'>🚓बलरामपुर पुलिस ड्यूटी पोर्टल यू0पी0</span>", unsafe_allow_html=True)
+    with col_refresh_panel:
+        # ✅ नई सुविधा: बिना लॉगआउट किए तुरंत ताज़ा डेटा — चूंकि कहीं भी caching
+        # (st.cache_data) इस्तेमाल नहीं है, इसलिए सिर्फ rerun करने से हर जगह
+        # डेटाबेस से नवीनतम (fresh) जानकारी अपने आप आ जाएगी।
+        if st.button("🔄 डेटा रिफ्रेश करें", use_container_width=True):
+            st.rerun()
     with col_logout_panel:
         if st.button("🔒 लॉगआउट", use_container_width=True):
             st.session_state.logged_in = False
@@ -2339,13 +2345,18 @@ else:
                         st.session_state['leave_start_time'] = leave_start_time
                         st.session_state['leave_end_time'] = leave_end_time
                         st.session_state['leave_time_valid'] = leave_time_valid
-                        # ✅ सिर्फ df_available में से चुनें + dynamic key
-                        selected_ui_labels = st.multiselect(
-                            f"ड्यूटी हेतु कर्मी चुनें — उपलब्ध: {available_count} कर्मी",
-                            df_available['label_ui'].tolist(),
-                            key=ms_key,
-                            placeholder="यहाँ क्लिक करें और कर्मी खोजें..."
-                        )
+
+                    # ✅ FIX: multiselect अब हर ड्यूटी टाइप में दिखेगा (पहले सिर्फ 'अवकाश' चुनने पर दिखता था)
+                    # ✅ अवकाश में सिर्फ 1 कर्मी चुना जा सकता है, बाकी ड्यूटियों में जितने चाहें उतने
+                    selected_ui_labels = st.multiselect(
+                        f"ड्यूटी हेतु कर्मी चुनें — उपलब्ध: {available_count} कर्मी",
+                        df_available['label_ui'].tolist(),
+                        key=ms_key,
+                        max_selections=(1 if is_leave_selected else None),
+                        placeholder="यहाँ क्लिक करें और कर्मी खोजें..."
+                    )
+
+                    fc1, fc2 = st.columns(2)
  
                     fc1, fc2 = st.columns(2)
                     with fc1:
@@ -2401,6 +2412,13 @@ else:
                             validation_passed = True
                             if "अवकाश" in form_duty_main and not st.session_state.get('leave_time_valid', True):
                                 st.error("❌ कृपया ऊपर दिखाई गई अवकाश समय की त्रुटि पहले ठीक करें।")
+                                validation_passed = False
+                                validation_passed = True
+                            if "अवकाश" in form_duty_main and not st.session_state.get('leave_time_valid', True):
+                                st.error("❌ कृपया ऊपर दिखाई गई अवकाश समय की त्रुटि पहले ठीक करें।")
+                                validation_passed = False
+                            if is_leave_selected and len(selected_ui_labels) > 1:
+                                st.error("❌ अवकाश हेतु एक बार में केवल 1 ही कर्मी चुना जा सकता है।")
                                 validation_passed = False
                             if form_duty_main in ["सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी"]:
                                 duty_duration = (
