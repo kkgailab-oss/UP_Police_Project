@@ -84,6 +84,7 @@ def strip_duty_datetime_range(duty_details_text):
     """
     import re
     text = str(duty_details_text or "")
+    text = text.lstrip("\u200b")  # ✅ Excel-ऑटो पहचान-चिह्न हटाएं (वैसे भी अदृश्य होता है)
     text = re.sub(
         r'\s*\|\s*\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2}\s+से\s+\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2}',
         '', text
@@ -97,6 +98,14 @@ def categorize_duty_detail(duty_details_text, thana_custom_point_set=None, keywo
     """
     text = str(duty_details_text or "")
     text_lower = text.strip().lower()
+
+    # 0) ✅ नई सुविधा: Excel के माध्यम से लगाई गई ड्यूटी — हमेशा "ऑटो-ड्यूटी" में गिनी जाएगी
+    # (चाहे उसका ड्यूटी प्रकार 'विशेष ड्यूटी' सूची में से भी क्यों न हो)। यह पहचान अदृश्य
+    # चिह्न (zero-width character) से होती है, जो डिस्प्ले में कहीं नहीं दिखता।
+    if text.startswith("\u200b"):
+        return "ऑटो-ड्यूटी"
+
+    # 1) अवकाश / गैर हाजिर / निलम्बित
 
     # 1) अवकाश / गैर हाजिर / निलम्बित
     leave_markers = ["अवकाश", "गैर हाजिर", "निलम्बित"]
@@ -661,7 +670,92 @@ else:
                 target_track_thana = st.selectbox("थाना फ़िल्टर", ["जनपद के सभी थाने"] + THANA_LIST, key="hq_track_thana_v6")
             with c3:
                 target_track_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="hq_track_duty_v6")
- 
+ # ✅ नई सुविधा: किसी थाने की किसी तारीख की समस्त ड्यूटी (मैनुअल+ऑटो+विशेष+अवकाश)
+            # को एक झटके में डिलीट करना — गलत ड्यूटी लगने की स्थिति में उपयोग हेतु।
+            # डिलीट होते ही सम्बंधित सभी कर्मी उस तारीख के लिए स्वतः "उपलब्ध" सूची में आ जाएंगे
+            # और थाना दुबारा सही ड्यूटी लगा सकेगा।
+            st.markdown("---")
+            with st.expander("🗑️ किसी थाने की पूरी ड्यूटी डिलीट करें (आपातकालीन सुधार)", expanded=False):
+                st.warning(
+                    "⚠️ यह विकल्प चयनित तारीख की चयनित थाने की **समस्त ड्यूटी (मैनुअल + ऑटो + विशेष + अवकाश)** "
+                    "स्थायी रूप से हटा देगा। इसके बाद सभी सम्बंधित कर्मी उस तारीख के लिए पुनः 'उपलब्ध' सूची में "
+                    "आ जायेंगे और सम्बंधित थाना दुबारा सही ड्यूटी लगा सकेगा।"
+                )
+                del_c1, del_c2 = st.columns(2)
+                with del_c1:
+                    del_target_date = st.date_input("🗑️ डिलीट हेतु तारीख चुनें", date.today(), key="hq_del_date_v1")
+                with del_c2:
+                    del_target_thana = st.selectbox(
+                        "🗑️ डिलीट हेतु थाना चुनें",
+                        ["-- थाना चयन करें --"] + THANA_LIST,
+                        key="hq_del_thana_v1"
+                    )
+
+                if del_target_thana != "-- थाना चयन करें --":
+                    conn_del_preview = get_db_connection()
+                    del_preview_count = 0
+                    if conn_del_preview is not None:
+                        try:
+                            cursor_del_preview = conn_del_preview.cursor()
+                            cursor_del_preview.execute("SET NAMES utf8mb4;")
+                            cursor_del_preview.execute(
+                                "SELECT COUNT(*) FROM duty_allocations WHERE duty_date = %s AND thana = %s",
+                                [del_target_date, del_target_thana]
+                            )
+                            del_preview_count = cursor_del_preview.fetchone()[0]
+                            cursor_del_preview.close()
+                            conn_del_preview.close()
+                        except Exception as e_del_prev:
+                            st.error(f"प्रीव्यू त्रुटि: {e_del_prev}")
+                            if conn_del_preview.is_connected():
+                                conn_del_preview.close()
+
+                    if del_preview_count == 0:
+                        st.info(
+                            f"ℹ️ {del_target_thana} में दिनांक {del_target_date.strftime('%d-%m-%Y')} को "
+                            f"कोई ड्यूटी रिकॉर्ड नहीं मिला।"
+                        )
+                    else:
+                        st.error(
+                            f"🔴 {del_target_thana} में दिनांक {del_target_date.strftime('%d-%m-%Y')} को कुल "
+                            f"**{del_preview_count}** ड्यूटी रिकॉर्ड मिले, जो डिलीट होंगे।"
+                        )
+                        confirm_del_duty = st.checkbox(
+                            f"✅ मैं पुष्टि करता/करती हूँ कि {del_target_thana} की दिनांक "
+                            f"{del_target_date.strftime('%d-%m-%Y')} की समस्त ड्यूटी हटानी है।",
+                            key="hq_del_confirm_v1"
+                        )
+                        if confirm_del_duty:
+                            if st.button(
+                                f"🗑️ हाँ, {del_target_thana} की {del_target_date.strftime('%d-%m-%Y')} "
+                                f"की पूरी ड्यूटी स्थायी रूप से डिलीट करें",
+                                type="primary", use_container_width=True, key="hq_del_btn_v1"
+                            ):
+                                conn_del_duty = get_db_connection()
+                                if conn_del_duty is not None:
+                                    try:
+                                        cursor_del_duty = conn_del_duty.cursor()
+                                        cursor_del_duty.execute("SET NAMES utf8mb4;")
+                                        cursor_del_duty.execute(
+                                            "DELETE FROM duty_allocations WHERE duty_date = %s AND thana = %s",
+                                            [del_target_date, del_target_thana]
+                                        )
+                                        deleted_del_rows = cursor_del_duty.rowcount
+                                        conn_del_duty.commit()
+                                        cursor_del_duty.close()
+                                        conn_del_duty.close()
+                                        st.success(
+                                            f"🎉 {del_target_thana} की दिनांक {del_target_date.strftime('%d-%m-%Y')} "
+                                            f"की {deleted_del_rows} ड्यूटी रिकॉर्ड सफलतापूर्वक डिलीट हो गईं। "
+                                            f"अब सभी सम्बंधित कर्मी उपलब्ध सूची में हैं।"
+                                        )
+                                        time.sleep(1.5)
+                                        st.rerun()
+                                    except Exception as e_del_duty:
+                                        st.error(f"डिलीट त्रुटि: {e_del_duty}")
+                                        if conn_del_duty.is_connected():
+                                            conn_del_duty.close()
+            st.markdown("---")
             if st.button("🔍 लाइव डेटाबेस सिंक एवं रीफ्रेश करें", type="primary", use_container_width=True):
                 conn = get_db_connection()
                 if conn is not None:
@@ -2152,8 +2246,35 @@ else:
                 st.session_state.multiselect_key_counter += 1
  
             is_leave_selected = "अवकाश" in form_duty_main
+            leave_start, leave_end = form_date, form_date
+            leave_start_time, leave_end_time = dt_module.time(0, 0), dt_module.time(23, 59)
+            leave_time_valid = True
             if is_leave_selected:
                 st.error("⚠️ **अवकाश नियम:** आप एक बार में केवल 1 ही कर्मी का चयन कर सकते हैं।")
+                st.markdown("##### 📅 पहले अवकाश अवधि चुनें — उपलब्ध सूची इसी अवधि के अनुसार बनेगी")
+                lc_pre1, lc_pre2 = st.columns(2)
+                with lc_pre1:
+                    leave_start = st.date_input(
+                        "अवकाश कब से", value=date.today(), min_value=date.today(), key="l_start_v1"
+                    )
+                    leave_start_time = st.time_input(
+                        "⏰ अवकाश प्रारम्भ समय", value=dt_module.time(0, 0), key="l_start_time_v1"
+                    )
+                with lc_pre2:
+                    leave_end = st.date_input(
+                        "अवकाश कब तक", value=date.today(), min_value=date.today(), key="l_end_v1"
+                    )
+                    leave_end_time = st.time_input(
+                        "⏰ अवकाश समाप्ति समय", value=dt_module.time(23, 59), key="l_end_time_v1"
+                    )
+                if leave_start == date.today() and datetime.combine(leave_start, leave_start_time) < datetime.now():
+                    st.error("❌ प्रारम्भ समय वर्तमान (लाइव) समय से पहले का नहीं हो सकता। कृपया सही समय चुनें।")
+                    leave_time_valid = False
+                st.session_state['leave_start'] = leave_start
+                st.session_state['leave_end'] = leave_end
+                st.session_state['leave_start_time'] = leave_start_time
+                st.session_state['leave_end_time'] = leave_end_time
+                st.session_state['leave_time_valid'] = leave_time_valid
  
             conn = get_db_connection()
             df_th_employees = pd.DataFrame()
@@ -2180,20 +2301,36 @@ else:
                     try:
                         cursor_filter = conn_filter.cursor()
                         cursor_filter.execute("SET NAMES utf8mb4;")
-                        q_busy = """
-                            SELECT DISTINCT pno_number, duty_details, duty_date
-                            FROM duty_allocations
-                            WHERE thana = %s
-                            AND (
-                                duty_date = %s
-                                OR (
-                                    leave_from IS NOT NULL
-                                    AND leave_to IS NOT NULL
-                                    AND %s BETWEEN leave_from AND leave_to
+                        if is_leave_selected:
+                            q_busy = """
+                                SELECT DISTINCT pno_number, duty_details, duty_date
+                                FROM duty_allocations
+                                WHERE thana = %s
+                                AND (
+                                    duty_date BETWEEN %s AND %s
+                                    OR (
+                                        leave_from IS NOT NULL
+                                        AND leave_to IS NOT NULL
+                                        AND leave_from <= %s AND leave_to >= %s
+                                    )
                                 )
-                            )
-                        """
-                        cursor_filter.execute(q_busy, (assigned_thana, form_date, form_date))
+                            """
+                            cursor_filter.execute(q_busy, (assigned_thana, leave_start, leave_end, leave_end, leave_start))
+                        else:
+                            q_busy = """
+                                SELECT DISTINCT pno_number, duty_details, duty_date
+                                FROM duty_allocations
+                                WHERE thana = %s
+                                AND (
+                                    duty_date = %s
+                                    OR (
+                                        leave_from IS NOT NULL
+                                        AND leave_to IS NOT NULL
+                                        AND %s BETWEEN leave_from AND leave_to
+                                    )
+                                )
+                            """
+                            cursor_filter.execute(q_busy, (assigned_thana, form_date, form_date))
                         import re as _re_manual
                         busy_duty_entries_manual = {}
                         for row in cursor_filter.fetchall():
@@ -2311,40 +2448,11 @@ else:
                     if available_count == 0:
                         st.warning(f"⚠️ {form_date.strftime('%d-%m-%Y')} को इस थाने के सभी कर्मियों की ड्यूटी / अवकाश पहले से लग चुका है।")
                     if is_leave_selected:
-                        lc1, lc2 = st.columns(2)
-                        with lc1:
-                            leave_start = st.date_input(
-                                "अवकाश कब से",
-                                value=date.today(),
-                                min_value=date.today(),
-                                key="l_start_v1"
-                            )
-                            leave_start_time = st.time_input(
-                                "⏰ अवकाश प्रारम्भ समय", value=dt_module.time(0, 0), key="l_start_time_v1"
-                            )
-
-                        with lc2:
-                            leave_end = st.date_input(
-                                "अवकाश कब तक",
-                                value=date.today(),
-                                min_value=date.today(),
-                                key="l_end_v1"
-                            )
-                            leave_end_time = st.time_input(
-                                "⏰ अवकाश समाप्ति समय", value=dt_module.time(23, 59), key="l_end_time_v1"
-                            )
-
-                        # ✅ समय-मान्यता जाँच (सिर्फ लाइव समय से पुराना समय रोकने के लिए)
-                        leave_time_valid = True
-                        if leave_start == date.today() and datetime.combine(leave_start, leave_start_time) < datetime.now():
-                            st.error("❌ प्रारम्भ समय वर्तमान (लाइव) समय से पहले का नहीं हो सकता। कृपया सही समय चुनें।")
-                            leave_time_valid = False
-
-                        st.session_state['leave_start'] = leave_start
-                        st.session_state['leave_end'] = leave_end
-                        st.session_state['leave_start_time'] = leave_start_time
-                        st.session_state['leave_end_time'] = leave_end_time
-                        st.session_state['leave_time_valid'] = leave_time_valid
+                        st.info(
+                            f"📅 चयनित अवकाश अवधि: **{leave_start.strftime('%d-%m-%Y')} {leave_start_time.strftime('%H:%M')}** से "
+                            f"**{leave_end.strftime('%d-%m-%Y')} {leave_end_time.strftime('%H:%M')}** तक "
+                            f"(बदलने के लिए ऊपर 'ड्यूटी की तारीख' सेक्शन देखें)"
+                        )
 
                     # ✅ FIX: multiselect अब हर ड्यूटी टाइप में दिखेगा (पहले सिर्फ 'अवकाश' चुनने पर दिखता था)
                     # ✅ अवकाश में सिर्फ 1 कर्मी चुना जा सकता है, बाकी ड्यूटियों में जितने चाहें उतने
@@ -2464,15 +2572,45 @@ else:
                                             t_pno = ui_to_pno_map.get(ui_item) or ui_to_pno_map_avail.get(ui_item)
                                             if not t_pno:
                                                 continue
-                                            # ✅ normalized और .0 दोनों format check
+                                            # ✅ FIX: dropdown वाली उपलब्ध सूची भी समय-समाप्ति (expiry)
+                                            # के आधार पर बनती है — इसलिए यहाँ भी वही जाँच लागू करें।
+                                            # सिर्फ record मौजूद होने से conflict न मानें — जाँचें कि
+                                            # उस पुरानी ड्यूटी का समय अभी भी बाकी है या बीत चुका है।
                                             cursor.execute("""
-                                                SELECT emp_name FROM duty_allocations
+                                                SELECT emp_name, duty_details, duty_date FROM duty_allocations
                                                 WHERE (pno_number = %s OR pno_number = %s)
                                                 AND duty_date BETWEEN %s AND %s
                                             """, (t_pno, t_pno + '.0', l_start, l_end))
-                                            if cursor.fetchone():
+                                            existing_rows_conflict = cursor.fetchall()
+                                            for _ex_name, _ex_details, _ex_date in existing_rows_conflict:
+                                                _end_dt_conf = None
+                                                _full_matches_conf = _re_manual.findall(
+                                                    r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', _ex_details or ""
+                                                )
+                                                if _full_matches_conf:
+                                                    _last_d, _last_t = _full_matches_conf[-1]
+                                                    try:
+                                                        _end_dt_conf = datetime.strptime(f"{_last_d} {_last_t}", "%d-%m-%Y %H:%M")
+                                                    except Exception:
+                                                        _end_dt_conf = None
+                                                else:
+                                                    _time_only_conf = _re_manual.findall(
+                                                        r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', _ex_details or ""
+                                                    )
+                                                    if _time_only_conf and _ex_date:
+                                                        _last_h, _last_m = _time_only_conf[-1]
+                                                        try:
+                                                            _end_dt_conf = datetime.combine(
+                                                                _ex_date, dt_module.time(int(_last_h), int(_last_m))
+                                                            )
+                                                        except Exception:
+                                                            _end_dt_conf = None
+                                                if _end_dt_conf is not None and _end_dt_conf < datetime.now():
+                                                    continue  # ✅ पुरानी ड्यूटी का समय बीत चुका — conflict नहीं
                                                 st.error(f"❌ कर्मी (PNO: {t_pno}) इस अवधि में पहले से ड्यूटी पर है!")
                                                 conflict_found = True
+                                                break
+                                            if conflict_found:
                                                 break
  
                                         if not conflict_found:
@@ -2925,6 +3063,7 @@ else:
                                             # स्वतः उपलब्ध सूची में वापस आ जाए (चाहे उसी दिन क्यों न हो)।
                                             if t_pt.get("start_dt") and t_pt.get("end_dt"):
                                                 req_nm = (
+                                                    "\u200b"  # ✅ अदृश्य मार्कर: यह पॉइंट Excel से आया है → हमेशा "ऑटो-ड्यूटी"
                                                     f"{t_pt.get('duty_type', '')} | {req_nm}"
                                                     f"{(' - ' + t_pt['desc']) if t_pt.get('desc') else ''} | "
                                                     f"{t_pt['start_dt'].strftime('%d-%m-%Y %H:%M')} से "
@@ -3513,19 +3652,33 @@ else:
                     # क्योंकि रात 12 बजे के बाद तक चलने वाली ड्यूटी (जैसे संतरी, रात्रि अधिकारी
                     # आदि) का duty_date कॉलम अक्सर "कल" की तारीख पर सेव होता है, भले ही उसका
                     # समय आज सुबह तक हो। असली फ़ैसला नीचे समय-आधारित फ़िल्टर से होगा।
+                    # ✅ FIX: Tab1 (मैनुअल फीडिंग) की तरह यहाँ भी leave_from/leave_to स्पैन
+                    # वाले रिकॉर्ड शामिल करें — भले ही उस रो का duty_date कॉलम आज/कल का न हो।
+                    # इसके बिना ऐसे कर्मी Tab1 में "व्यस्त" गिनते थे पर यहाँ कहीं नहीं दिखते थे।
+                    # ✅ FIX 2: multi-day अवकाश की हर तारीख के लिए अलग row DB में सेव होती है
+                    # (सभी की leave_from/leave_to सेम होती है) — इसलिए GROUP BY लगाकर
+                    # एक कर्मी की एक ही अवकाश-अवधि को सिर्फ 1 बार दिखाएँ (डुप्लीकेट रोकने हेतु)।
                     q_today_all = """
-                        SELECT duty_date AS '__duty_date__',
+                        SELECT MIN(duty_date) AS '__duty_date__',
                                emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
                                duty_details AS 'ड्यूटी विवरण',
                                leave_from AS 'अवकाश से', leave_to AS 'अवकाश तक'
                         FROM duty_allocations
-                        WHERE duty_date IN (%s, %s) AND thana = %s
+                        WHERE thana = %s
+                        AND (
+                            duty_date IN (%s, %s)
+                            OR (
+                                leave_from IS NOT NULL AND leave_to IS NOT NULL
+                                AND leave_from <= %s AND leave_to >= %s
+                            )
+                        )
+                        GROUP BY pno_number, emp_name, rank_name, duty_details, leave_from, leave_to
                         ORDER BY rank_name, emp_name
                     """
                     yesterday_date_live_th = date.today() - dt_module.timedelta(days=1)
                     df_today_all = pd.read_sql(
                         q_today_all, conn_top,
-                        params=[date.today(), yesterday_date_live_th, assigned_thana]
+                        params=[assigned_thana, date.today(), yesterday_date_live_th, date.today(), date.today()]
                     )
                     conn_top.close()
 
