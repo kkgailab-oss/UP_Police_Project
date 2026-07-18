@@ -251,18 +251,55 @@ st.markdown("""
         background-color: #fcfdfe !important;
         border: 2px solid #002147 !important;
     }
-    </style>
-""", unsafe_allow_html=True)
- 
+        </style></style>
+    <div style="position:fixed; bottom:0; left:0; width:100%; background-color:#002147;
+                padding:6px 0; z-index:99999; border-top:2px solid #FFD700;
+                box-shadow:0 -2px 8px rgba(0,0,0,0.25); overflow:hidden;">
+        <marquee behavior="scroll" direction="left" scrollamount="6"
+                  style="color:#FFD700; font-weight:bold; font-size:14px;
+                         font-family:'Noto Sans','Mangal','Segoe UI',Tahoma,sans-serif;">
+            📅 <span id="live-clock-date">...</span> &nbsp;|&nbsp; ⏰ <span id="live-clock-time">00:00:00</span>
+            &nbsp;&nbsp;&nbsp;&nbsp; 🚓 developed by Balrampur Police 🚓
+        </marquee>
+    </div>
+    """, unsafe_allow_html=True)
+
+components.html("""
+    <script>
+        (function() {
+            var hindiDays = ['रविवार','सोमवार','मंगलवार','बुधवार','गुरुवार','शुक्रवार','शनिवार'];
+            function padZ(n) { return n < 10 ? '0' + n : '' + n; }
+            function tick() {
+                try {
+                    var now  = new Date();
+                    var dd   = padZ(now.getDate());
+                    var mm   = padZ(now.getMonth() + 1);
+                    var yyyy = now.getFullYear();
+                    var day  = hindiDays[now.getDay()];
+                    var hh   = padZ(now.getHours());
+                    var mi   = padZ(now.getMinutes());
+                    var ss   = padZ(now.getSeconds());
+                    var pDoc = window.parent.document;
+                    var dateEl = pDoc.getElementById('live-clock-date');
+                    var timeEl = pDoc.getElementById('live-clock-time');
+                    if (dateEl) dateEl.textContent = dd + '-' + mm + '-' + yyyy + ' | ' + day;
+                    if (timeEl) timeEl.textContent = hh + ':' + mi + ':' + ss;
+                } catch (e) {}
+            }
+            tick();
+            setInterval(tick, 1000);
+        })();
+    </script>
+""", height=0)
 # =============================================================================
 # चरण 2: डेटाबेस कनेक्शन
 # =============================================================================
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+# DB_PASS = "Virajsri@2026"
+# DB_NAME = "balrampur_police"
+DB_PASS = "Virajsri2026"
+DB_NAME = "blr_police"
  
 def get_db_connection():
     try:
@@ -319,6 +356,15 @@ def check_and_initialize_database():
         ]:
             try:
                 cursor.execute(col_sql)
+            except Error:
+                pass
+
+        # ✅ नई सुविधा: कर्मी की "नामित ड्यूटी प्रकार" (कार्यालय/कम्प्यूटर/अन्य ड्यूटी) संग्रहित करने हेतु कॉलम
+        for col_sql_emp in [
+            "ALTER TABLE employees ADD COLUMN designated_duty_type VARCHAR(50) DEFAULT NULL"
+        ]:
+            try:
+                cursor.execute(col_sql_emp)
             except Error:
                 pass
 
@@ -393,6 +439,21 @@ THANA_LIST = [
     "गौरा चौराहा", "गैड़ास बुजुर्ग", "श्रीदत्तगंज", "ए0एच0टी0 थाना", "सीसीटीएनएस शाखा",
     "रिजर्व पुलिस लाइन", "महिला थाना", "साइबर क्राइम थाना"
 ]
+# =============================================================================
+# ✅ नई सुविधा: लॉगिन पेज हेतु जनपद → सर्किल → थाना कैस्केडिंग चयन डेटा
+# =============================================================================
+DISTRICT_LIST = [
+    "-- कृपया अपना जनपद चुनें --",
+    "बलरामपुर", "गोण्डा", "बहराइच", "श्रावस्ती", "बस्ती",
+    "सन्त कबीर नगर", "सिद्धार्थनगर", "गोरखपुर", "देवरिया", "कुशीनगर", "महराजगंज"
+]
+
+CIRCLE_THANA_MAP = {
+    "सर्किल नगर": ["कोतवाली नगर", "कोतवाली देहात", "गौरा चौराहा", "महिला थाना"],
+    "सर्किल ललिया": ["ललिया", "महाराजगंज", "हरैया"],
+    "सर्किल तुलसीपुर": ["तुलसीपुर", "कोतवाली जरवा", "गैसड़ी", "पचपेड़वा"],
+    "सर्किल उतरौला": ["उतरौला", "रेहरा बाज़ार", "गैड़ास बुजुर्ग", "सादुल्लानगर", "श्रीदत्तगंज"],
+}
  
 SPECIAL_DUTY_TYPES = [
     "कृपया विशेष ड्यूटी का चयन करें",
@@ -422,6 +483,10 @@ DUTY_TYPES = [
     "मातृत्व अवकाश", "आकस्मिक अवकाश", "प्रसूति अवकाश", "उपार्जित अवकाश",
     "सामान्य अवकाश", "गैर हाजिर", "निलम्बित", "अन्य"
 ] + SPECIAL_DUTY_TYPES
+
+# ✅ नई सुविधा: कर्मी जोड़ते समय नामित की जाने वाली ड्यूटी प्रकार सूची
+DESIGNATED_DUTY_TYPES = ["कार्यालय ड्यूटी", "कम्प्यूटर ड्यूटी", "अन्य ड्यूटी"]
+DESIGNATED_DUTY_TYPE_OPTIONS = ["-- लागू नहीं (सामान्य ड्यूटी हेतु) --"] + DESIGNATED_DUTY_TYPES
  
 USER_CREDENTIALS = {
     "hq_master":  "hq@123",
@@ -508,28 +573,105 @@ if "tab1_last_date" not in st.session_state:
 if not st.session_state.logged_in:
     st.markdown("<br><br>", unsafe_allow_html=True)
     col_c1, col_center, col_c2 = st.columns([1, 2, 1])
- 
+
+    if "hq_direct_login" not in st.session_state:
+        st.session_state.hq_direct_login = False
+
     with col_center:
-        st.markdown("<h1 style='color:#002147; margin-bottom:5px; text-align:center; font-size: 32px;'>🚨 उत्तर प्रदेश पुलिस | जनपद बलरामपुर</h1>", unsafe_allow_html=True)
+        st.markdown("<h1 style='color:#002147; margin-bottom:5px; text-align:center; font-size: 32px;'>🚨 उत्तर प्रदेश पुलिस</h1>", unsafe_allow_html=True)
         st.markdown("<h3 style='margin-top:0; color:#000000; text-align:center; margin-bottom:30px; font-size: 18px;'>दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग वेब पोर्टल</h3>", unsafe_allow_html=True)
- 
+
         with st.container(border=True):
-            st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>🔐 लॉगिन ऑथेंटिकेशन</h4>", unsafe_allow_html=True)
-            username_input = st.text_input("👤 यूज़रनेम (CUG मोबाइल नंबर / HQ आईडी)", placeholder="यहाँ दर्ज करें...")
-            password_input = st.text_input("🔑 पासवर्ड (Secure Password)", type="password", placeholder="••••••••")
- 
-            st.markdown("<br>", unsafe_allow_html=True)
-            if st.button("🔓 सुरक्षा लॉगिन सत्यापित करें", use_container_width=True):
-                u_clean = username_input.strip()
-                p_clean = password_input.strip()
-                if u_clean in USER_CREDENTIALS and USER_CREDENTIALS[u_clean] == p_clean:
-                    st.session_state.logged_in = True
-                    st.session_state.user_role = u_clean
-                    st.success("✅ क्रेडेंशियल्स सत्यापित! सुरक्षित सत्र प्रारंभ हो रहा है...")
-                    time.sleep(0.6)
+            # =====================================================================
+            # ✅ HQ मास्टर हेतु सीधा लॉगिन शॉर्टकट (थाना चयन से बचने के लिए)
+            # =====================================================================
+            if st.session_state.hq_direct_login:
+                st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>🏛️ मुख्यालय (HQ) लॉगिन</h4>", unsafe_allow_html=True)
+                if st.button("🔙 जनपद/सर्किल/थाना चयन पर वापस जाएं", use_container_width=True):
+                    st.session_state.hq_direct_login = False
                     st.rerun()
+                st.markdown("<br>", unsafe_allow_html=True)
+                username_input = st.text_input("👤 यूज़रनेम (HQ आईडी)", placeholder="यहाँ दर्ज करें...", key="hq_login_username")
+                password_input = st.text_input("🔑 पासवर्ड (Secure Password)", type="password", placeholder="••••••••", key="hq_login_password")
+
+                st.markdown("<br>", unsafe_allow_html=True)
+                if st.button("🔓 सुरक्षा लॉगिन सत्यापित करें", use_container_width=True, key="hq_login_btn"):
+                    u_clean = username_input.strip()
+                    p_clean = password_input.strip()
+                    if u_clean in USER_CREDENTIALS and USER_CREDENTIALS[u_clean] == p_clean:
+                        st.session_state.logged_in = True
+                        st.session_state.user_role = u_clean
+                        st.success("✅ क्रेडेंशियल्स सत्यापित! सुरक्षित सत्र प्रारंभ हो रहा है...")
+                        time.sleep(0.6)
+                        st.rerun()
+                    else:
+                        st.error("❌ अमान्य यूज़रनेम अथवा पासवर्ड! कृपया सही विवरण दर्ज करें।")
+
+            # =====================================================================
+            # ✅ थाना उपयोगकर्ता हेतु जनपद → सर्किल → थाना कैस्केडिंग चयन
+            # =====================================================================
+            else:
+                st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>📍 जनपद / सर्किल / थाना चयन</h4>", unsafe_allow_html=True)
+
+                selected_district = st.selectbox(
+                    "🗺️ कृपया अपना जनपद चुनें", DISTRICT_LIST, key="login_district_select"
+                )
+
+                if selected_district == "-- कृपया अपना जनपद चुनें --":
+                    st.info("ℹ️ कृपया आगे बढ़ने हेतु पहले अपना जनपद चुनें।")
+
+                elif selected_district != "बलरामपुर":
+                    st.warning(f"⚠️ जनपद **{selected_district}** हेतु पोर्टल शीघ्र ही उपलब्ध होगा। कृपया प्रतीक्षा करें।")
+
                 else:
-                    st.error("❌ अमान्य यूज़रनेम अथवा पासवर्ड! कृपया सही विवरण दर्ज करें।")
+                    circle_options = ["-- कृपया सर्किल चुनें --"] + list(CIRCLE_THANA_MAP.keys())
+                    selected_circle = st.selectbox(
+                        "🧭 कृपया सर्किल चुनें", circle_options, key="login_circle_select"
+                    )
+
+                    if selected_circle == "-- कृपया सर्किल चुनें --":
+                        st.info("ℹ️ कृपया आगे बढ़ने हेतु सर्किल चुनें।")
+                    else:
+                        thana_options = ["-- कृपया थाना चुनें --"] + CIRCLE_THANA_MAP[selected_circle]
+                        selected_thana_login = st.selectbox(
+                            "🏢 कृपया थाना चुनें", thana_options, key="login_thana_select"
+                        )
+
+                        if selected_thana_login == "-- कृपया थाना चुनें --":
+                            st.info("ℹ️ कृपया आगे बढ़ने हेतु थाना चुनें।")
+                        else:
+                            st.success(f"✅ चयनित: {selected_district} → {selected_circle} → {selected_thana_login}")
+                            st.markdown("<hr style='border-top: 1px dashed #002147;'>", unsafe_allow_html=True)
+                            st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>🔐 लॉगिन ऑथेंटिकेशन</h4>", unsafe_allow_html=True)
+                            username_input = st.text_input("👤 यूज़रनेम (CUG मोबाइल नंबर)", placeholder="यहाँ दर्ज करें...", key="th_login_username")
+                            password_input = st.text_input("🔑 पासवर्ड (Secure Password)", type="password", placeholder="••••••••", key="th_login_password")
+
+                            st.markdown("<br>", unsafe_allow_html=True)
+                            if st.button("🔓 सुरक्षा लॉगिन सत्यापित करें", use_container_width=True, key="th_login_btn"):
+                                u_clean = username_input.strip()
+                                p_clean = password_input.strip()
+                                if u_clean in USER_CREDENTIALS and USER_CREDENTIALS[u_clean] == p_clean:
+                                    # ✅ नई सुविधा: यूज़रनेम का असली थाना, चयनित थाने से मैच होना अनिवार्य
+                                    actual_thana_for_user = THANA_MAPPING.get(u_clean)
+                                    if actual_thana_for_user != selected_thana_login:
+                                        st.error(
+                                            f"❌ अमान्य यूज़रनेम अथवा पासवर्ड! कृपया सही विवरण दर्ज करें। "
+                                            f"(यह क्रेडेंशियल्स चयनित थाना **{selected_thana_login}** से मेल नहीं खाते।)"
+                                        )
+                                    else:
+                                        st.session_state.logged_in = True
+                                        st.session_state.user_role = u_clean
+                                        st.success("✅ क्रेडेंशियल्स सत्यापित! सुरक्षित सत्र प्रारंभ हो रहा है...")
+                                        time.sleep(0.6)
+                                        st.rerun()
+                                else:
+                                    st.error("❌ अमान्य यूज़रनेम अथवा पासवर्ड! कृपया सही विवरण दर्ज करें।")
+
+                st.markdown("<br>", unsafe_allow_html=True)
+                st.markdown("<hr style='border-top: 1px dashed #999999;'>", unsafe_allow_html=True)
+                if st.button("🏛️ मुख्यालय (HQ) उपयोगकर्ता हैं? यहाँ क्लिक करें", use_container_width=True, key="hq_shortcut_btn"):
+                    st.session_state.hq_direct_login = True
+                    st.rerun()
  
 # =============================================================================
 # चरण 6: Authenticated Frame
@@ -537,43 +679,6 @@ if not st.session_state.logged_in:
 else:
     st_col_time1, st_col_time2, st_col_time3 = st.columns([1.5, 5, 1.5])
  
-    with st_col_time2:
-        # ✅ FIX 3 (अपडेटेड): components.html से असली लाइव घड़ी — हर सेकेंड अपडेट होगी
-        # (st.markdown के अंदर <script> टैग execute नहीं होते, इसीलिए घड़ी रुक जाती थी।
-        #  components.html एक iframe में JS को सही तरीके से run करता है, इसलिए अब यह
-        #  लगातार, बिना रुके, हर सेकंड टिक करेगी।)
-        components.html("""
-            <div id="live-clock-bar" style='text-align:center; background-color:#f0f2f6; padding:12px;
-                        border-radius:8px; border:2px solid #002147; font-weight:bold;
-                        font-family: "Noto Sans", "Mangal", "Segoe UI", Tahoma, sans-serif;
-                        font-size:16px; color:#002147;'>
-                <span id="live-clock-date" style="color:#002147;">...</span>
-                &nbsp;|&nbsp;
-                ⏰ &nbsp;<span id="live-clock-time" style="color:#002147; font-weight:bold; font-size:18px;">00:00:00</span>
-            </div>
-            <script>
-                (function() {
-                    var hindiDays = ['रविवार','सोमवार','मंगलवार','बुधवार','गुरुवार','शुक्रवार','शनिवार'];
-                    function padZ(n) { return n < 10 ? '0' + n : '' + n; }
-                    function tick() {
-                        var now  = new Date();
-                        var dd   = padZ(now.getDate());
-                        var mm   = padZ(now.getMonth() + 1);
-                        var yyyy = now.getFullYear();
-                        var day  = hindiDays[now.getDay()];
-                        var hh   = padZ(now.getHours());
-                        var mi   = padZ(now.getMinutes());
-                        var ss   = padZ(now.getSeconds());
-                        var dateEl = document.getElementById('live-clock-date');
-                        var timeEl = document.getElementById('live-clock-time');
-                        if (dateEl) dateEl.innerHTML = '📅 <b>' + dd + '-' + mm + '-' + yyyy + ' | ' + day + '</b>';
-                        if (timeEl) timeEl.textContent = hh + ':' + mi + ':' + ss;
-                    }
-                    tick();
-                    setInterval(tick, 1000);
-                })();
-            </script>
-        """, height=70)
  
     st.markdown("<br>", unsafe_allow_html=True)
  
@@ -829,12 +934,101 @@ else:
                             st.markdown("---")
 
                             # ---- टैब के रूप में अलग-अलग टेबल + संयुक्त टेबल ----
-                            live_sub1, live_sub2, live_sub3, live_sub4, live_sub5 = st.tabs([
+                           # ✅ शेष/उपलब्ध कर्मी गणना — टैब लेबल में संख्या दिखाने हेतु पहले ही निकाल लें
+                            df_hq_remaining_staff = pd.DataFrame()
+                            conn_hq_remaining_pre = get_db_connection()
+                            if conn_hq_remaining_pre is not None:
+                                try:
+                                    cursor_hq_remaining_pre = conn_hq_remaining_pre.cursor()
+                                    cursor_hq_remaining_pre.execute("SET NAMES utf8mb4;")
+
+                                    if target_track_thana == "जनपद के सभी थाने":
+                                        cursor_hq_remaining_pre.execute(
+                                            "SELECT pno_number, emp_name, designation, Thana, mobile_number FROM employees ORDER BY Thana, designation, emp_name ASC"
+                                        )
+                                    else:
+                                        cursor_hq_remaining_pre.execute(
+                                            "SELECT pno_number, emp_name, designation, Thana, mobile_number FROM employees WHERE Thana = %s ORDER BY designation, emp_name ASC",
+                                            [target_track_thana]
+                                        )
+                                    df_hq_remaining_all_emp = pd.DataFrame(
+                                        cursor_hq_remaining_pre.fetchall(),
+                                        columns=['pno_number', 'emp_name', 'designation', 'Thana', 'mobile_number']
+                                    )
+
+                                    yesterday_hq_remaining_pre = target_track_date - dt_module.timedelta(days=1)
+                                    if target_track_thana == "जनपद के सभी थाने":
+                                        cursor_hq_remaining_pre.execute("""
+                                            SELECT pno_number, duty_details, duty_date
+                                            FROM duty_allocations
+                                            WHERE (
+                                                duty_date IN (%s, %s)
+                                                OR (
+                                                    leave_from IS NOT NULL AND leave_to IS NOT NULL
+                                                    AND leave_from <= %s AND leave_to >= %s
+                                                )
+                                            )
+                                        """, (target_track_date, yesterday_hq_remaining_pre, target_track_date, target_track_date))
+                                    else:
+                                        cursor_hq_remaining_pre.execute("""
+                                            SELECT pno_number, duty_details, duty_date
+                                            FROM duty_allocations
+                                            WHERE thana = %s
+                                            AND (
+                                                duty_date IN (%s, %s)
+                                                OR (
+                                                    leave_from IS NOT NULL AND leave_to IS NOT NULL
+                                                    AND leave_from <= %s AND leave_to >= %s
+                                                )
+                                            )
+                                        """, (target_track_thana, target_track_date, yesterday_hq_remaining_pre, target_track_date, target_track_date))
+
+                                    import re as _re_hq_remaining_pre
+                                    hq_remaining_busy_pnos_pre = set()
+                                    for r_pno_hrp, r_details_hrp, r_date_hrp in cursor_hq_remaining_pre.fetchall():
+                                        end_dt_hrp = None
+                                        full_dt_matches_hrp = _re_hq_remaining_pre.findall(
+                                            r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_hrp or ""
+                                        )
+                                        if full_dt_matches_hrp:
+                                            last_date_hrp, last_time_hrp = full_dt_matches_hrp[-1]
+                                            try:
+                                                end_dt_hrp = datetime.strptime(f"{last_date_hrp} {last_time_hrp}", "%d-%m-%Y %H:%M")
+                                            except Exception:
+                                                end_dt_hrp = None
+                                        else:
+                                            time_only_matches_hrp = _re_hq_remaining_pre.findall(
+                                                r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details_hrp or ""
+                                            )
+                                            r_date_only_hrp = r_date_hrp.date() if isinstance(r_date_hrp, datetime) else r_date_hrp
+                                            if time_only_matches_hrp and r_date_only_hrp:
+                                                last_h_hrp, last_m_hrp = time_only_matches_hrp[-1]
+                                                try:
+                                                    end_dt_hrp = datetime.combine(r_date_only_hrp, dt_module.time(int(last_h_hrp), int(last_m_hrp)))
+                                                except Exception:
+                                                    end_dt_hrp = None
+                                        if end_dt_hrp is not None and end_dt_hrp < datetime.now():
+                                            continue
+                                        hq_remaining_busy_pnos_pre.add(norm_pno(r_pno_hrp))
+
+                                    cursor_hq_remaining_pre.close()
+                                    conn_hq_remaining_pre.close()
+
+                                    df_hq_remaining_all_emp['pno_clean'] = df_hq_remaining_all_emp['pno_number'].apply(norm_pno)
+                                    df_hq_remaining_staff = df_hq_remaining_all_emp[
+                                        ~df_hq_remaining_all_emp['pno_clean'].isin(hq_remaining_busy_pnos_pre)
+                                    ].copy()
+                                except Exception:
+                                    if conn_hq_remaining_pre.is_connected():
+                                        conn_hq_remaining_pre.close()
+
+                            live_sub1, live_sub2, live_sub3, live_sub4, live_sub5, live_sub6 = st.tabs([
                                 f"🏢 मैनुअल ({count_manual})",
                                 f"🤖 ऑटो-ड्यूटी ({count_auto})",
                                 f"🏖️ अवकाश ({count_leave})",
                                 f"⭐ विशेष ड्यूटी ({count_special})",
-                                f"📊 संयुक्त सूची ({len(df_live_duty)})"
+                                f"📊 संयुक्त सूची ({len(df_live_duty)})",
+                                f"🟢 शेष/उपलब्ध ({len(df_hq_remaining_staff)})"
                             ])
 
                             with live_sub1:
@@ -882,6 +1076,21 @@ else:
                                 df_combined.insert(0, 'क्रम सं.', range(1, len(df_combined) + 1))
                                 st.markdown(f"📊 **संयुक्त (सभी श्रेणी) सूची — {display_thana_name}, दिनांक: {formatted_date_str}**")
                                 st.dataframe(df_combined, use_container_width=True, hide_index=True)
+                            with live_sub6:
+                                st.markdown(f"### 🟢 शेष / उपलब्ध कर्मी सूची — {display_thana_name}, दिनांक: {formatted_date_str} (कुल: {len(df_hq_remaining_staff)})")
+                                if not df_hq_remaining_staff.empty:
+                                    df_hq_remaining_display = pd.DataFrame({
+                                        "नाम": df_hq_remaining_staff['emp_name'],
+                                        "पदनाम": df_hq_remaining_staff['designation'],
+                                        "थाना": df_hq_remaining_staff['Thana'],
+                                        "PNO": df_hq_remaining_staff['pno_clean'],
+                                        "मोबाइल नंबर": df_hq_remaining_staff['mobile_number'].fillna("N/A")
+                                    }).sort_values(by=['थाना', 'पदनाम', 'नाम'], kind='stable').reset_index(drop=True)
+                                    df_hq_remaining_display.insert(0, 'क्रम सं.', range(1, len(df_hq_remaining_display) + 1))
+                                    st.success(f"✅ इस समय {len(df_hq_remaining_staff)} कर्मी किसी भी ड्यूटी/अवकाश में नहीं हैं — उपलब्ध हैं।")
+                                    st.dataframe(df_hq_remaining_display, use_container_width=True, hide_index=True)
+                                else:
+                                    st.info("ℹ️ इस समय चयनित फ़िल्टर के अनुसार सभी कर्मियों की ड्यूटी/अवकाश लग चुकी है — कोई कर्मी शेष नहीं है।")
                     except Exception as e_main:
                         st.error(f"डेटाबेस सिंक त्रुटि: {str(e_main)}")
                     finally:
@@ -2899,7 +3108,7 @@ else:
                     cursor_nafri = conn_nafri.cursor()
                     cursor_nafri.execute("SET NAMES utf8mb4;")
                     df_l_all = pd.read_sql(
-                        "SELECT pno_number, emp_name, designation FROM employees WHERE Thana = %s ORDER BY emp_name ASC",
+                        "SELECT pno_number, emp_name, designation, designated_duty_type FROM employees WHERE Thana = %s ORDER BY emp_name ASC",
                         conn_nafri, params=[assigned_thana]
                     )
                     df_l_busy = pd.read_sql(
@@ -3052,10 +3261,12 @@ else:
                                         df_l_shuffled = df_l_pool.sample(frac=1).reset_index(drop=True)
  
                                         l_success_counter = 0
+                                        DESIGNATED_RESTRICTED_TYPES_SET = set(DESIGNATED_DUTY_TYPES)
                                         for t_pt in st.session_state.thana_points_list:
                                             req_rk = t_pt["rank"]
                                             req_ct = t_pt["count"]
                                             req_nm = t_pt["name"]
+                                            req_duty_type_val = str(t_pt.get('duty_type', '')).strip()
 
                                             # ✅ नई सुविधा: Excel से अपलोड किए गए पॉइंट में ड्यूटी
                                             # प्रकार, विवरण व समय-सीमा (कब से - तक) जुड़ी होती है —
@@ -3071,6 +3282,29 @@ else:
                                                 )
 
                                             df_l_matched = df_l_shuffled[df_l_shuffled['designation'] == req_rk]
+
+                                            # ✅ नई सुविधा: यदि यह ड्यूटी प्रकार "नामित ड्यूटी" (कार्यालय
+                                            # ड्यूटी/कम्प्यूटर ड्यूटी/अन्य ड्यूटी) श्रेणी में है, तो केवल उन्हीं
+                                            # कर्मियों में से चुनें जिन्हें कर्मी जोड़ते समय यह ड्यूटी प्रकार
+                                            # नामित किया गया था — और नामित कुल संख्या से अधिक कभी न लगे।
+                                            skip_this_point = False
+                                            if req_duty_type_val in DESIGNATED_RESTRICTED_TYPES_SET:
+                                                total_designated_count = int(
+                                                    (df_l_all['designated_duty_type'] == req_duty_type_val).sum()
+                                                )
+                                                if req_ct > total_designated_count:
+                                                    st.error(
+                                                        f"❌ '{req_duty_type_val}' हेतु कुल नामित अधिकतम "
+                                                        f"{total_designated_count} कर्मी ही हैं, परन्तु Excel/ग्रिड में "
+                                                        f"{req_ct} कर्मी मांगे गए हैं। कृपया संख्या सुधारकर पुनः प्रयास करें।"
+                                                    )
+                                                    skip_this_point = True
+                                                else:
+                                                    df_l_matched = df_l_matched[df_l_matched['designated_duty_type'] == req_duty_type_val]
+
+                                            if skip_this_point:
+                                                continue
+
                                             if len(df_l_matched) >= req_ct:
                                                 df_l_selected = df_l_matched.head(req_ct)
                                                 for _, l_row in df_l_selected.iterrows():
@@ -3088,7 +3322,13 @@ else:
                                                     l_success_counter += 1
                                                 df_l_shuffled = df_l_shuffled[~df_l_shuffled['PNO_Clean'].isin(df_l_selected['PNO_Clean'].tolist())]
                                             else:
-                                                st.warning(f"⚠️ {req_rk} कम पड़ गए।")
+                                                if req_duty_type_val in DESIGNATED_RESTRICTED_TYPES_SET:
+                                                    st.warning(
+                                                        f"⚠️ '{req_duty_type_val}' हेतु नामित {req_rk} कर्मी इस समय "
+                                                        f"पर्याप्त उपलब्ध नहीं हैं (उपलब्ध: {len(df_l_matched)}, आवश्यक: {req_ct})।"
+                                                    )
+                                                else:
+                                                    st.warning(f"⚠️ {req_rk} कम पड़ गए।")
  
                                         conn_auto.commit()
                                         cursor_auto.close()
@@ -3149,13 +3389,20 @@ else:
             st.markdown("##### ➕ नया कर्मी जोड़ें")
  
             with st.form("add_employee_form_thana"):
-                ec1, ec2 = st.columns(2)
+                ec1, ec2, ec3 = st.columns(3)
                 with ec1:
                     new_pno = st.text_input("🔢 पी०एन०ओ० नंबर (PNO)", placeholder="उदा० 12345678", key="new_emp_pno").strip()
-                    new_designation = st.selectbox("🎖️ पदनाम (Designation)", DESIGNATION_LIST, key="new_emp_designation")
+                    new_mobile = st.text_input("📱 मोबाइल नम्बर", placeholder="10 अंकों का मोबाइल नंबर", key="new_emp_mobile", max_chars=10).strip()
                 with ec2:
                     new_name = st.text_input("👤 कर्मी का नाम", placeholder="पूरा नाम दर्ज करें", key="new_emp_name").strip()
-                    new_mobile = st.text_input("📱 मोबाइल नम्बर", placeholder="10 अंकों का मोबाइल नंबर", key="new_emp_mobile", max_chars=10).strip()
+                    new_designation = st.selectbox("🎖️ पदनाम (Designation)", DESIGNATION_LIST, key="new_emp_designation")
+                with ec3:
+                    new_designated_duty = st.selectbox(
+                        "📋 नामित ड्यूटी प्रकार (वैकल्पिक)",
+                        DESIGNATED_DUTY_TYPE_OPTIONS,
+                        key="new_emp_designated_duty",
+                        help="यदि यह कर्मी हमेशा किसी निश्चित ड्यूटी (जैसे कार्यालय/कम्प्यूटर ड्यूटी) के लिए ही नामित है, तो यहाँ चुनें। ऑटो-ड्यूटी (Excel) में उसी ड्यूटी प्रकार के लिए सिर्फ नामित कर्मी ही चुने जाएँगे।"
+                    )
  
                 st.markdown("<br>", unsafe_allow_html=True)
                 btn_add_emp = st.form_submit_button("💾 कर्मी जोड़ें / सेव करें", use_container_width=True)
@@ -3181,9 +3428,14 @@ else:
                                 if existing:
                                     st.warning(f"⚠️ यह PNO ({new_pno}) पहले से दर्ज है! नाम: {existing[1]}, थाना: {existing[2]}")
                                 else:
+                                    designated_duty_val = (
+                                        new_designated_duty
+                                        if new_designated_duty in DESIGNATED_DUTY_TYPES
+                                        else None
+                                    )
                                     cursor_add.execute(
-                                        "INSERT INTO employees (pno_number, emp_name, designation, Thana, mobile_number) VALUES (%s, %s, %s, %s, %s)",
-                                        [new_pno, new_name, new_designation, assigned_thana, new_mobile if new_mobile else None]
+                                        "INSERT INTO employees (pno_number, emp_name, designation, Thana, mobile_number, designated_duty_type) VALUES (%s, %s, %s, %s, %s, %s)",
+                                        [new_pno, new_name, new_designation, assigned_thana, new_mobile if new_mobile else None, designated_duty_val]
                                     )
                                     conn_add.commit()
                                     st.success(f"🎉 कर्मी **{new_name}** (PNO: {new_pno}) को **{assigned_thana}** में सफलतापूर्वक जोड़ दिया गया!")
@@ -3293,6 +3545,14 @@ else:
                             try:
                                 cursor_del = conn_del.cursor()
                                 cursor_del.execute("SET NAMES utf8mb4;")
+                                # ✅ FIX: पहले इस कर्मी के सभी duty_allocations रिकॉर्ड हटाएं
+                                # (Foreign Key constraint की वजह से employee सीधे नहीं हट सकता
+                                # जब तक उससे जुड़े ड्यूटी रिकॉर्ड मौजूद हैं)
+                                pno_clean_del = norm_pno(emp['pno'])
+                                cursor_del.execute(
+                                    "DELETE FROM duty_allocations WHERE (pno_number = %s OR pno_number = %s) AND thana = %s",
+                                    [pno_clean_del, pno_clean_del + '.0', assigned_thana]
+                                )
                                 cursor_del.execute(
                                     "DELETE FROM employees WHERE pno_number = %s AND Thana = %s",
                                     [emp['pno'], assigned_thana]
@@ -3778,12 +4038,76 @@ else:
                             )
                             st.markdown("---")
 
-                            th_live_t1, th_live_t2, th_live_t3, th_live_t4, th_live_t5 = st.tabs([
+                          # ✅ शेष/उपलब्ध कर्मी गणना — टैब लेबल में संख्या दिखाने हेतु पहले ही निकाल लें
+                            df_th_remaining_staff = pd.DataFrame()
+                            conn_th_remaining_pre = get_db_connection()
+                            if conn_th_remaining_pre is not None:
+                                try:
+                                    cursor_th_remaining_pre = conn_th_remaining_pre.cursor()
+                                    cursor_th_remaining_pre.execute("SET NAMES utf8mb4;")
+                                    q_th_remaining_emp = "SELECT pno_number, emp_name, designation, mobile_number FROM employees WHERE Thana = %s ORDER BY designation, emp_name ASC"
+                                    df_th_remaining_all_emp = pd.read_sql(q_th_remaining_emp, conn_th_remaining_pre, params=[assigned_thana])
+                                    q_th_remaining_busy = """
+                                        SELECT pno_number, duty_details, duty_date
+                                        FROM duty_allocations
+                                        WHERE thana = %s
+                                        AND (
+                                            duty_date IN (%s, %s)
+                                            OR (
+                                                leave_from IS NOT NULL AND leave_to IS NOT NULL
+                                                AND leave_from <= %s AND leave_to >= %s
+                                            )
+                                        )
+                                    """
+                                    cursor_th_remaining_pre.execute(
+                                        q_th_remaining_busy,
+                                        (assigned_thana, date.today(), yesterday_date_live_th, date.today(), date.today())
+                                    )
+                                    import re as _re_th_remaining_pre
+                                    th_remaining_busy_pnos = set()
+                                    for r_pno_trp, r_details_trp, r_date_trp in cursor_th_remaining_pre.fetchall():
+                                        end_dt_trp = None
+                                        full_dt_matches_trp = _re_th_remaining_pre.findall(
+                                            r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_trp or ""
+                                        )
+                                        if full_dt_matches_trp:
+                                            last_date_trp, last_time_trp = full_dt_matches_trp[-1]
+                                            try:
+                                                end_dt_trp = datetime.strptime(f"{last_date_trp} {last_time_trp}", "%d-%m-%Y %H:%M")
+                                            except Exception:
+                                                end_dt_trp = None
+                                        else:
+                                            time_only_matches_trp = _re_th_remaining_pre.findall(
+                                                r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details_trp or ""
+                                            )
+                                            r_date_only_trp = r_date_trp.date() if isinstance(r_date_trp, datetime) else r_date_trp
+                                            if time_only_matches_trp and r_date_only_trp:
+                                                last_h_trp, last_m_trp = time_only_matches_trp[-1]
+                                                try:
+                                                    end_dt_trp = datetime.combine(r_date_only_trp, dt_module.time(int(last_h_trp), int(last_m_trp)))
+                                                except Exception:
+                                                    end_dt_trp = None
+                                        if end_dt_trp is not None and end_dt_trp < datetime.now():
+                                            continue
+                                        th_remaining_busy_pnos.add(norm_pno(r_pno_trp))
+                                    cursor_th_remaining_pre.close()
+                                    conn_th_remaining_pre.close()
+
+                                    df_th_remaining_all_emp['pno_clean'] = df_th_remaining_all_emp['pno_number'].apply(norm_pno)
+                                    df_th_remaining_staff = df_th_remaining_all_emp[
+                                        ~df_th_remaining_all_emp['pno_clean'].isin(th_remaining_busy_pnos)
+                                    ].copy()
+                                except Exception:
+                                    if conn_th_remaining_pre.is_connected():
+                                        conn_th_remaining_pre.close()
+
+                            th_live_t1, th_live_t2, th_live_t3, th_live_t4, th_live_t5, th_live_t6 = st.tabs([
                                 f"✋ मैनुअल ({len(df_th_manual)})",
                                 f"🤖 ऑटो-ड्यूटी ({len(df_th_auto)})",
                                 f"🏖️ अवकाश ({len(df_th_leave)})",
                                 f"⭐ विशेष ड्यूटी ({len(df_th_special)})",
-                                f"📊 संयुक्त सूची ({len(df_today_all)})"
+                                f"📊 संयुक्त सूची ({len(df_today_all)})",
+                                f"🟢 शेष/उपलब्ध ({len(df_th_remaining_staff)})"
                             ])
 
                             with th_live_t1:
@@ -3827,7 +4151,20 @@ else:
                                 df_th_combined.insert(0, 'क्रम सं.', range(1, len(df_th_combined) + 1))
                                 st.markdown(f"📊 **संयुक्त (सभी श्रेणी) सूची — {assigned_thana}, आज तक**")
                                 st.dataframe(df_th_combined, use_container_width=True, hide_index=True)
-
+                with th_live_t6:
+                                st.markdown(f"### 🟢 शेष / उपलब्ध कर्मी सूची — {assigned_thana} (कुल: {len(df_th_remaining_staff)})")
+                                if not df_th_remaining_staff.empty:
+                                    df_th_remaining_display = pd.DataFrame({
+                                        "नाम": df_th_remaining_staff['emp_name'],
+                                        "पदनाम": df_th_remaining_staff['designation'],
+                                        "PNO": df_th_remaining_staff['pno_clean'],
+                                        "मोबाइल नंबर": df_th_remaining_staff['mobile_number'].fillna("N/A")
+                                    }).sort_values(by=['पदनाम', 'नाम'], kind='stable').reset_index(drop=True)
+                                    df_th_remaining_display.insert(0, 'क्रम सं.', range(1, len(df_th_remaining_display) + 1))
+                                    st.success(f"✅ इस समय {len(df_th_remaining_staff)} कर्मी किसी भी ड्यूटी/अवकाश में नहीं हैं — उपलब्ध हैं।")
+                                    st.dataframe(df_th_remaining_display, use_container_width=True, hide_index=True)
+                                else:
+                                    st.info("ℹ️ इस समय थाने के सभी कर्मियों की ड्यूटी/अवकाश लग चुकी है — कोई कर्मी शेष नहीं है।")
             except Exception as e_top:
                 st.warning(f"⚠️ ड्यूटी स्थिति लोड में त्रुटि: {e_top}")
 # Done
