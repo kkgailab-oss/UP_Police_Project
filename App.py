@@ -79,14 +79,16 @@ def extract_duty_start_end(duty_details_text):
 
 def strip_duty_datetime_range(duty_details_text):
     """
-    सिर्फ डिस्प्ले के लिए — ड्यूटी विवरण में से '| DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM'
-    हिस्सा हटा देता है (क्योंकि यह अलग कॉलम में पहले से दिख रहा है)।
+    सिर्फ डिस्प्ले के लिए — ड्यूटी विवरण में से '| DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM' या
+    '- DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM' हिस्सा हटा देता है (क्योंकि यह अलग कॉलम में
+    पहले से दिख रहा है)। ✅ FIX: पहले सिर्फ '|' वाला पैटर्न हटता था, अब '-' वाला भी हटेगा
+    (जैसे कार्यालय/कम्प्यूटर/संतरी ड्यूटी में '-' के बाद तारीख जुड़ती है)।
     """
     import re
     text = str(duty_details_text or "")
     text = text.lstrip("\u200b")  # ✅ Excel-ऑटो पहचान-चिह्न हटाएं (वैसे भी अदृश्य होता है)
     text = re.sub(
-        r'\s*\|\s*\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2}\s+से\s+\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2}',
+        r'\s*[\|\-]\s*\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2}\s+से\s+\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2}',
         '', text
     )
     return text.strip()
@@ -381,8 +383,11 @@ def check_and_initialize_database():
                 pass
 
         # ✅ नई सुविधा: कर्मी की "नामित ड्यूटी प्रकार" (कार्यालय/कम्प्यूटर/अन्य ड्यूटी) संग्रहित करने हेतु कॉलम
+        # ✅ नई सुविधा: कर्मी की "नामित ड्यूटी प्रकार" (कार्यालय/कम्प्यूटर/अन्य ड्यूटी) एवं
+        # होमगार्ड/पी0आर0डी0 हेतु "पारी" (दिन/रात्रि) संग्रहित करने हेतु कॉलम
         for col_sql_emp in [
-            "ALTER TABLE employees ADD COLUMN designated_duty_type VARCHAR(50) DEFAULT NULL"
+            "ALTER TABLE employees ADD COLUMN designated_duty_type VARCHAR(50) DEFAULT NULL",
+            "ALTER TABLE employees ADD COLUMN shift_type VARCHAR(20) DEFAULT NULL"
         ]:
             try:
                 cursor.execute(col_sql_emp)
@@ -1144,8 +1149,79 @@ else:
                         conn.close()
  
         # --- HQ Tab 2: Staff Search ---
+        # --- HQ Tab 2: Staff Search ---
         with hq_tab2:
             st.markdown("#### 🔍 एडवांस्ड सिपाही/अधिकारी खोज इंजन (क्रॉस-मैपिंग)")
+
+            # ✅ नई सुविधा: किसी थाने के समस्त कर्मियों का डेटा एक साथ डिलीट करना
+            # (ताकि थाना Excel से दोबारा सही/नया डेटा अपलोड कर सके)
+            with st.expander("🗑️ किसी थाने के समस्त कर्मियों का डेटा डिलीट करें (आपातकालीन)", expanded=False):
+                st.warning(
+                    "⚠️ यह विकल्प चयनित थाने के **समस्त पंजीकृत कर्मियों** (एवं उनकी सभी पुरानी ड्यूटी/अवकाश रिकॉर्ड) "
+                    "को स्थायी रूप से हटा देगा। इसका प्रयोग तभी करें जब उस थाने का डेटा दोबारा (Excel के माध्यम से) "
+                    "अपलोड करना हो।"
+                )
+                del_emp_thana = st.selectbox(
+                    "🗑️ थाना चुनें", ["-- थाना चयन करें --"] + THANA_LIST, key="hq_del_emp_thana_v1"
+                )
+                if del_emp_thana != "-- थाना चयन करें --":
+                    conn_del_emp_prev = get_db_connection()
+                    del_emp_count = 0
+                    if conn_del_emp_prev is not None:
+                        try:
+                            cursor_del_emp_prev = conn_del_emp_prev.cursor()
+                            cursor_del_emp_prev.execute(
+                                "SELECT COUNT(*) FROM employees WHERE Thana = %s", [del_emp_thana]
+                            )
+                            del_emp_count = cursor_del_emp_prev.fetchone()[0]
+                            cursor_del_emp_prev.close()
+                            conn_del_emp_prev.close()
+                        except Exception as e_del_emp_prev:
+                            st.error(f"प्रीव्यू त्रुटि: {e_del_emp_prev}")
+                            if conn_del_emp_prev.is_connected():
+                                conn_del_emp_prev.close()
+
+                    if del_emp_count == 0:
+                        st.info(f"ℹ️ {del_emp_thana} में कोई कर्मी पंजीकृत नहीं मिला।")
+                    else:
+                        st.error(f"🔴 {del_emp_thana} में कुल **{del_emp_count}** कर्मी मिले, जो डिलीट होंगे (उनकी समस्त ड्यूटी सहित)।")
+                        confirm_del_emp = st.checkbox(
+                            f"✅ मैं पुष्टि करता/करती हूँ कि {del_emp_thana} के समस्त {del_emp_count} कर्मी व उनका डेटा हटाना है।",
+                            key="hq_del_emp_confirm_v1"
+                        )
+                        if confirm_del_emp:
+                            if st.button(
+                                f"🗑️ हाँ, {del_emp_thana} के समस्त कर्मी स्थायी रूप से डिलीट करें",
+                                type="primary", use_container_width=True, key="hq_del_emp_btn_v1"
+                            ):
+                                conn_del_emp = get_db_connection()
+                                if conn_del_emp is not None:
+                                    try:
+                                        cursor_del_emp = conn_del_emp.cursor()
+                                        cursor_del_emp.execute("SET NAMES utf8mb4;")
+                                        # ✅ पहले उस थाने की समस्त duty_allocations (Foreign Key की वजह से)
+                                        cursor_del_emp.execute(
+                                            "DELETE FROM duty_allocations WHERE thana = %s", [del_emp_thana]
+                                        )
+                                        cursor_del_emp.execute(
+                                            "DELETE FROM employees WHERE Thana = %s", [del_emp_thana]
+                                        )
+                                        deleted_emp_rows = cursor_del_emp.rowcount
+                                        conn_del_emp.commit()
+                                        cursor_del_emp.close()
+                                        conn_del_emp.close()
+                                        st.success(
+                                            f"🎉 {del_emp_thana} के समस्त कर्मी व उनका ड्यूटी डेटा सफलतापूर्वक डिलीट हो गया। "
+                                            f"अब यह थाना Excel से नया डेटा अपलोड कर सकता है।"
+                                        )
+                                        time.sleep(1.5)
+                                        st.rerun()
+                                    except Exception as e_del_emp:
+                                        st.error(f"डिलीट त्रुटि: {e_del_emp}")
+                                        if conn_del_emp.is_connected():
+                                            conn_del_emp.close()
+
+            st.markdown("---")
             sc1, sc2, sc3 = st.columns(3)
             with sc1:
                 src_thana = st.selectbox("थाना विंग चयन", ["जनपद के सभी थाने"] + THANA_LIST, key="hq_src_thana_v6")
@@ -1993,13 +2069,21 @@ else:
                                 p_name = sa['names'][p_idx]
                                 p_desig = sa['designations'][p_idx]
                                 total_hours = sum(len(v) * 3 for v in person_day_shifts[p_idx].values())
-                                for bucket_date, shifts in person_day_shifts[p_idx].items():
-                                    preview_rows.append({
-                                        "नाम": p_name, "PNO": p_pno, "पदनाम": p_desig,
-                                        "तिथि": bucket_date.strftime('%d-%m-%Y'),
-                                        "समय-सीमा": ", ".join(shifts),
-                                        "कुल ड्यूटी घण्टे": f"{total_hours} घण्टे"
-                                    })
+                                # ✅ FIX: एक कर्मी की सभी तारीखों की शिफ्ट एक ही रो में मिलाकर दिखाएँ
+                                # (पहले हर तारीख की अलग-अलग रो बनती थी, जिससे एक ही कर्मी 2 बार दिखता था)
+                                sorted_dates = sorted(person_day_shifts[p_idx].keys())
+                                date_labels = " व ".join(d.strftime('%d-%m-%Y') for d in sorted_dates)
+                                timing_parts = []
+                                for bucket_date in sorted_dates:
+                                    shifts = person_day_shifts[p_idx][bucket_date]
+                                    timing_parts.append(f"{bucket_date.strftime('%d-%m-%Y')}: {', '.join(shifts)}")
+                                combined_timing = " | ".join(timing_parts)
+                                preview_rows.append({
+                                    "नाम": p_name, "PNO": p_pno, "पदनाम": p_desig,
+                                    "तिथि": date_labels,
+                                    "समय-सीमा": combined_timing,
+                                    "कुल ड्यूटी घण्टे": f"{total_hours} घण्टे"
+                                })
 
                             st.markdown("#### 📋 संतरी ड्यूटी शिफ्ट पूर्वावलोकन (रैण्डम)")
                             st.dataframe(pd.DataFrame(preview_rows), use_container_width=True, hide_index=True)
@@ -2107,6 +2191,17 @@ else:
                 special_start_time = None
                 special_end_time = None
 
+            # ✅ नई सुविधा: होमगार्ड/पी0आर0डी0 हेतु "पारी" (दिन/रात्रि) चुनें — सिर्फ उन्हीं
+            # कर्मियों में से रैंडमली चयन होगा जिन्हें कर्मी जोड़ते समय यही पारी नामित की गई थी।
+            hg_prd_shift_choice = None
+            if is_homeguard_duty or is_prd_duty:
+                st.markdown("#### ⏰ ड्यूटी प्रकार (पारी) चुनें")
+                hg_prd_shift_choice = st.selectbox(
+                    "पारी चुनें — इसी पारी में नामित कर्मियों में से रैंडमली चयन होगा",
+                    ["-- चयन करें --", "दिन की ड्यूटी", "रात्रि की ड्यूटी"],
+                    key="hg_prd_shift_choice_v1"
+                )
+
             # ✅ नई सुविधा: सम्बद्धता ड्यूटी — सिर्फ एक कैलेंडर (जब से सम्बद्ध हैं)
             is_sambaddhata_duty = (special_duty_main == "सम्बद्धता ड्यूटी")
             sambaddhata_since_date = None
@@ -2124,7 +2219,7 @@ else:
                 try:
                     cursor_special = conn_special.cursor()
                     cursor_special.execute("SET NAMES utf8mb4;")
-                    q_special_emp = "SELECT pno_number, emp_name, designation FROM employees WHERE Thana = %s ORDER BY emp_name ASC"
+                    q_special_emp = "SELECT pno_number, emp_name, designation, shift_type FROM employees WHERE Thana = %s ORDER BY emp_name ASC"
                     df_special_employees = pd.read_sql(q_special_emp, conn_special, params=[assigned_thana])
                     conn_special.close()
                 except Error as ex_special_e:
@@ -2147,12 +2242,28 @@ else:
                     df_special_employees = df_special_employees[
                         df_special_employees['designation'].astype(str).str.strip() == "होमगार्ड"
                     ].copy()
-                    st.info("📌 यह विकल्प केवल थाने में उपलब्ध 'होमगार्ड' पदनाम के कर्मियों के लिए दिखाया जा रहा है।")
+                    # ✅ नई सुविधा: अब सिर्फ चयनित पारी (दिन/रात्रि) वाले होमगार्ड ही दिखेंगे
+                    if hg_prd_shift_choice and hg_prd_shift_choice != "-- चयन करें --":
+                        df_special_employees = df_special_employees[
+                            df_special_employees['shift_type'] == hg_prd_shift_choice
+                        ].copy()
+                        st.info(f"📌 यह विकल्प केवल '{hg_prd_shift_choice}' हेतु नामित 'होमगार्ड' कर्मियों के लिए दिखाया जा रहा है।")
+                    else:
+                        st.warning("⚠️ कृपया ऊपर 'ड्यूटी प्रकार (पारी)' चुनें, तभी सूची दिखेगी।")
+                        df_special_employees = df_special_employees.iloc[0:0]
                 elif is_prd_duty:
                     df_special_employees = df_special_employees[
                         df_special_employees['designation'].astype(str).str.strip() == "पी0आर0डी0"
                     ].copy()
-                    st.info("📌 यह विकल्प केवल थाने में उपलब्ध 'पी0आर0डी0' पदनाम के कर्मियों के लिए दिखाया जा रहा है।")
+                    # ✅ नई सुविधा: अब सिर्फ चयनित पारी (दिन/रात्रि) वाले पी0आर0डी0 ही दिखेंगे
+                    if hg_prd_shift_choice and hg_prd_shift_choice != "-- चयन करें --":
+                        df_special_employees = df_special_employees[
+                            df_special_employees['shift_type'] == hg_prd_shift_choice
+                        ].copy()
+                        st.info(f"📌 यह विकल्प केवल '{hg_prd_shift_choice}' हेतु नामित 'पी0आर0डी0' कर्मियों के लिए दिखाया जा रहा है।")
+                    else:
+                        st.warning("⚠️ कृपया ऊपर 'ड्यूटी प्रकार (पारी)' चुनें, तभी सूची दिखेगी।")
+                        df_special_employees = df_special_employees.iloc[0:0]
                 df_special_employees['pno_clean'] = df_special_employees['pno_number'].apply(norm_pno)
 
                 conn_filter_special = get_db_connection()
@@ -2316,12 +2427,24 @@ else:
                     else:
                         st.info(f"📅 तिथि: **{special_date.strftime('%d-%m-%Y')}** | प्रकार: **{special_duty_main}** | ✅ **{available_count_special} कर्मी उपलब्ध हैं**")
 
-                    selected_ui_labels_special = st.multiselect(
-                        f"विशेष ड्यूटी हेतु कर्मी चुनें — उपलब्ध: {available_count_special} कर्मी",
-                        df_available_special['label_ui'].tolist(),
-                        key=f"special_staff_{st.session_state.multiselect_key_counter}",
-                        placeholder="यहाँ क्लिक करें और कर्मी खोजें..."
-                    )
+                    if is_homeguard_duty or is_prd_duty:
+                        # ✅ नई सुविधा: मैनुअल चयन के बजाय सिर्फ संख्या दर्ज करें — बाकी
+                        # चयनित पारी के उपलब्ध कर्मियों में से खुद-ब-खुद रैंडमली उठ जाएगा
+                        required_count_special = st.number_input(
+                            f"आवश्यक संख्या ({hg_prd_shift_choice or '—'} हेतु) — रैंडमली चयन होगा",
+                            min_value=1,
+                            max_value=max(available_count_special, 1),
+                            value=1,
+                            key="special_hg_prd_count_v1"
+                        )
+                        selected_ui_labels_special = []
+                    else:
+                        selected_ui_labels_special = st.multiselect(
+                            f"विशेष ड्यूटी हेतु कर्मी चुनें — उपलब्ध: {available_count_special} कर्मी",
+                            df_available_special['label_ui'].tolist(),
+                            key=f"special_staff_{st.session_state.multiselect_key_counter}",
+                            placeholder="यहाँ क्लिक करें और कर्मी खोजें..."
+                        )
 
                     special_duty_desc_label = (
                         "अतिरिक्त विवरण * (अनिवार्य)" if (is_homeguard_duty or is_prd_duty) else "अतिरिक्त विवरण"
@@ -2362,6 +2485,9 @@ else:
                                         full_duty_string += f" | {start_dt.strftime('%d-%m-%Y %H:%M')} से {end_dt.strftime('%d-%m-%Y %H:%M')}"
                                     elif is_sambaddhata_duty and sambaddhata_since_date:
                                         full_duty_string += f" | जब से सम्बद्ध: {sambaddhata_since_date.strftime('%d-%m-%Y')}"
+                                    # ✅ नई सुविधा: होमगार्ड/पी0आर0डी0 ड्यूटी विवरण में चयनित पारी भी जोड़ें
+                                    if (is_homeguard_duty or is_prd_duty) and hg_prd_shift_choice and hg_prd_shift_choice != "-- चयन करें --":
+                                        full_duty_string += f" | पारी: {hg_prd_shift_choice}"
                                     if special_duty_desc:
                                         full_duty_string += f" - {special_duty_desc}"
 
@@ -2734,27 +2860,52 @@ else:
  
                     if form_duty_main in ["सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी"]:
                         st.markdown("#### ⏰ ड्यूटी अवधि (6-12 घंटे)")
+                        # ✅ नई सुविधा: प्रारम्भ/समाप्ति के साथ अब तारीख भी चुनें — ताकि रात की
+                        # शिफ्ट जैसी ड्यूटी अगले दिन तक फैल सके, न कि सिर्फ आज तक सीमित रहे।
                         dtc1, dtc2 = st.columns(2)
                         with dtc1:
-                            duty_hours_start = st.time_input("प्रारम्भ", value=dt_module.time(9, 0), key="th_duty_start")
+                            duty_start_date = st.date_input("प्रारम्भ तारीख", value=form_date, min_value=date.today(), key="th_duty_start_date")
+                            duty_hours_start = st.time_input("प्रारम्भ समय", value=dt_module.time(9, 0), key="th_duty_start")
                         with dtc2:
-                            duty_hours_end = st.time_input("समाप्ति", value=dt_module.time(17, 0), key="th_duty_end")
+                            duty_end_date = st.date_input("समाप्ति तारीख", value=form_date, min_value=duty_start_date, key="th_duty_end_date")
+                            duty_hours_end = st.time_input("समाप्ति समय", value=dt_module.time(17, 0), key="th_duty_end")
+                        duty_start_dt_full = datetime.combine(duty_start_date, duty_hours_start)
+                        duty_end_dt_full = datetime.combine(duty_end_date, duty_hours_end)
+                        # ✅ नई सुविधा: यदि प्रारम्भ तारीख आज की है, तो प्रारम्भ समय वर्तमान (लाइव)
+                        # समय से पहले का नहीं होना चाहिए — तुरंत चेतावनी दिखाएँ।
+                        if duty_start_date == date.today() and duty_start_dt_full < datetime.now():
+                            st.error(
+                                f"❌ प्रारम्भ समय वर्तमान समय ({datetime.now().strftime('%H:%M')}) से पहले का नहीं हो सकता। "
+                                f"कृपया सही समय चुनें।"
+                            )
                         form_duty_desc = (
-                            f"{form_duty_desc} | {duty_hours_start.strftime('%H:%M')}-{duty_hours_end.strftime('%H:%M')}"
+                            f"{form_duty_desc} | {duty_start_dt_full.strftime('%d-%m-%Y %H:%M')} से {duty_end_dt_full.strftime('%d-%m-%Y %H:%M')}"
                             if form_duty_desc else
-                            f"{duty_hours_start.strftime('%H:%M')}-{duty_hours_end.strftime('%H:%M')}"
+                            f"{duty_start_dt_full.strftime('%d-%m-%Y %H:%M')} से {duty_end_dt_full.strftime('%d-%m-%Y %H:%M')}"
                         )
                     elif form_duty_main == "संतरी ड्यूटी":
                         st.markdown("#### ⏰ ड्यूटी अवधि (3-6 घंटे)")
+                        # ✅ नई सुविधा: प्रारम्भ/समाप्ति के साथ अब तारीख भी चुनें
                         stc1, stc2 = st.columns(2)
                         with stc1:
-                            sentry_hours_start = st.time_input("प्रारम्भ", value=dt_module.time(6, 0), key="th_sentry_start")
+                            sentry_start_date = st.date_input("प्रारम्भ तारीख", value=form_date, min_value=date.today(), key="th_sentry_start_date")
+                            sentry_hours_start = st.time_input("प्रारम्भ समय", value=dt_module.time(6, 0), key="th_sentry_start")
                         with stc2:
-                            sentry_hours_end = st.time_input("समाप्ति", value=dt_module.time(12, 0), key="th_sentry_end")
+                            sentry_end_date = st.date_input("समाप्ति तारीख", value=form_date, min_value=sentry_start_date, key="th_sentry_end_date")
+                            sentry_hours_end = st.time_input("समाप्ति समय", value=dt_module.time(12, 0), key="th_sentry_end")
+                        sentry_start_dt_full = datetime.combine(sentry_start_date, sentry_hours_start)
+                        sentry_end_dt_full = datetime.combine(sentry_end_date, sentry_hours_end)
+                        # ✅ नई सुविधा: यदि प्रारम्भ तारीख आज की है, तो प्रारम्भ समय वर्तमान (लाइव)
+                        # समय से पहले का नहीं होना चाहिए — तुरंत चेतावनी दिखाएँ।
+                        if sentry_start_date == date.today() and sentry_start_dt_full < datetime.now():
+                            st.error(
+                                f"❌ प्रारम्भ समय वर्तमान समय ({datetime.now().strftime('%H:%M')}) से पहले का नहीं हो सकता। "
+                                f"कृपया सही समय चुनें।"
+                            )
                         form_duty_desc = (
-                            f"{form_duty_desc} | {sentry_hours_start.strftime('%H:%M')}-{sentry_hours_end.strftime('%H:%M')}"
+                            f"{form_duty_desc} | {sentry_start_dt_full.strftime('%d-%m-%Y %H:%M')} से {sentry_end_dt_full.strftime('%d-%m-%Y %H:%M')}"
                             if form_duty_desc else
-                            f"{sentry_hours_start.strftime('%H:%M')}-{sentry_hours_end.strftime('%H:%M')}"
+                            f"{sentry_start_dt_full.strftime('%d-%m-%Y %H:%M')} से {sentry_end_dt_full.strftime('%d-%m-%Y %H:%M')}"
                         )
  
                     st.markdown("<br>", unsafe_allow_html=True)
@@ -2785,20 +2936,31 @@ else:
                                 st.error("❌ अवकाश हेतु एक बार में केवल 1 ही कर्मी चुना जा सकता है।")
                                 validation_passed = False
                             if form_duty_main in ["सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी"]:
-                                duty_duration = (
-                                    (duty_hours_end.hour + duty_hours_end.minute / 60) -
-                                    (duty_hours_start.hour + duty_hours_start.minute / 60)
-                                )
+                                # ✅ FIX: अब घण्टे-गणना पूरी तारीख+समय (duty_start_dt_full/duty_end_dt_full)
+                                # के आधार पर होगी, ताकि अगले दिन तक फैली ड्यूटी की सही गणना हो
+                                duty_duration = (duty_end_dt_full - duty_start_dt_full).total_seconds() / 3600
                                 if duty_duration < 6 or duty_duration > 12:
                                     st.error(f"❌ {form_duty_main} के लिए 6-12 घंटे होने चाहिए। आपने {duty_duration:.1f} घंटे चुने।")
                                     validation_passed = False
+                                # ✅ नई सुविधा: बैकडेट/बैक-टाइम रोकना (फॉर्म सबमिट के समय भी जाँच)
+                                if duty_start_date < date.today():
+                                    st.error("❌ प्रारम्भ तारीख आज से पहले की नहीं हो सकती।")
+                                    validation_passed = False
+                                elif duty_start_date == date.today() and duty_start_dt_full < datetime.now():
+                                    st.error(f"❌ प्रारम्भ समय वर्तमान समय ({datetime.now().strftime('%H:%M')}) से पहले का नहीं हो सकता।")
+                                    validation_passed = False
                             elif form_duty_main == "संतरी ड्यूटी":
-                                sentry_duration = (
-                                    (sentry_hours_end.hour + sentry_hours_end.minute / 60) -
-                                    (sentry_hours_start.hour + sentry_hours_start.minute / 60)
-                                )
+                                # ✅ FIX: अब घण्टे-गणना पूरी तारीख+समय के आधार पर होगी
+                                sentry_duration = (sentry_end_dt_full - sentry_start_dt_full).total_seconds() / 3600
                                 if sentry_duration < 3 or sentry_duration > 6:
                                     st.error(f"❌ संतरी ड्यूटी के लिए 3-6 घंटे होने चाहिए। आपने {sentry_duration:.1f} घंटे चुने।")
+                                    validation_passed = False
+                                # ✅ नई सुविधा: बैकडेट/बैक-टाइम रोकना (फॉर्म सबमिट के समय भी जाँच)
+                                if sentry_start_date < date.today():
+                                    st.error("❌ प्रारम्भ तारीख आज से पहले की नहीं हो सकती।")
+                                    validation_passed = False
+                                elif sentry_start_date == date.today() and sentry_start_dt_full < datetime.now():
+                                    st.error(f"❌ प्रारम्भ समय वर्तमान समय ({datetime.now().strftime('%H:%M')}) से पहले का नहीं हो सकता।")
                                     validation_passed = False
  
                             if validation_passed:
@@ -3005,11 +3167,15 @@ else:
                 <b>📋 Excel Format (कुल 10 कॉलम, सभी अनिवार्य):</b><br>
                 Col 1: क्रम_सं | Col 2: ड्यूटी_प्रकार | Col 3: ड्यूटी_प्वाइंट | Col 4: ड्यूटी_विवरण<br>
                 Col 5: पदनाम | Col 6: कर्मी_संख्या | Col 7: तारीख_से (DD-MM-YYYY) | Col 8: समय_से (HH:MM)<br>
-                Col 9: तारीख_तक (DD-MM-YYYY) | Col 10: समय_तक (HH:MM)
+                Col 9: तारीख_तक (DD-MM-YYYY) | Col 10: समय_तक (HH:MM)<br><br>
+                ⭐ <b>होमगार्ड / पी0आर0डी0 हेतु विशेष नियम:</b> यदि Col 5 (पदनाम) में 'होमगार्ड' या
+                'पी0आर0डी0' लिखा है, तो Col 2 (ड्यूटी_प्रकार) में 'दिन' या 'रात्रि' शब्द अवश्य लिखें
+                (जैसे: 'होमगार्ड दिन ड्यूटी' या 'पी0आर0डी0 रात्रि ड्यूटी') — तभी उसी पारी में नामित
+                कर्मियों में से रैंडमली चयन होगा।
                 </div>
                 """, unsafe_allow_html=True)
 
-                uploaded_excel = st.file_uploader("Excel (.xlsm) फाइल चुनें", type=["xlsm"], key="excel_duty_upload")
+                uploaded_excel = st.file_uploader("Excel (.xlsx/.xlsm) फाइल चुनें", type=["xlsx", "xlsm"], key="excel_duty_upload")
 
                 if uploaded_excel is not None:
                     try:
@@ -3078,6 +3244,18 @@ else:
                                     row_errors.append(f"क्रम संख्या {crm_label} पर 'ड्यूटी_विवरण' खाली है — कृपया सही प्रारूप में भरें।")
                                 if pd.isna(ex_row['पदनाम']) or str(ex_row['पदनाम']).strip() == "":
                                     row_errors.append(f"क्रम संख्या {crm_label} पर 'पदनाम' खाली है — कृपया सही प्रारूप में भरें।")
+                                else:
+                                    # ✅ नई सुविधा: होमगार्ड/पी0आर0डी0 पदनाम हेतु ड्यूटी_प्रकार में
+                                    # 'दिन' या 'रात्रि' शब्द होना अनिवार्य — ताकि सही पारी के कर्मी चुने जाएँ
+                                    ex_designation_val = str(ex_row['पदनाम']).strip()
+                                    ex_duty_type_check = str(ex_row['ड्यूटी_प्रकार']).strip() if not pd.isna(ex_row['ड्यूटी_प्रकार']) else ""
+                                    if ex_designation_val in {"होमगार्ड", "पी0आर0डी0"}:
+                                        if not (("दिन" in ex_duty_type_check) or ("रात्रि" in ex_duty_type_check) or ("रात" in ex_duty_type_check)):
+                                            row_errors.append(
+                                                f"क्रम संख्या {crm_label} पर पदनाम '{ex_designation_val}' है, इसलिए "
+                                                f"'ड्यूटी_प्रकार' कॉलम में 'दिन' या 'रात्रि' शब्द लिखना अनिवार्य है "
+                                                f"(जैसे 'होमगार्ड दिन ड्यूटी')।"
+                                            )
 
                                 cnt_val = ex_row['कर्मी_संख्या']
                                 if pd.isna(cnt_val) or str(cnt_val).strip() == "":
@@ -3155,7 +3333,7 @@ else:
                     cursor_nafri = conn_nafri.cursor()
                     cursor_nafri.execute("SET NAMES utf8mb4;")
                     df_l_all = pd.read_sql(
-                        "SELECT pno_number, emp_name, designation, designated_duty_type FROM employees WHERE Thana = %s ORDER BY emp_name ASC",
+                        "SELECT pno_number, emp_name, designation, designated_duty_type, shift_type FROM employees WHERE Thana = %s ORDER BY emp_name ASC",
                         conn_nafri, params=[assigned_thana]
                     )
                     df_l_busy = pd.read_sql(
@@ -3310,6 +3488,8 @@ else:
                                         l_success_counter = 0
                                         # ✅ FIX: अब थाना-विशिष्ट कस्टम नामित ड्यूटी प्रकार भी शामिल
                                         DESIGNATED_RESTRICTED_TYPES_SET = set(get_designated_duty_type_options(assigned_thana))
+                                        # ✅ नई सुविधा: होमगार्ड/पी0आर0डी0 पदनाम हेतु पारी (दिन/रात्रि) आधारित चयन
+                                        HOMEGUARD_PRD_DESIGNATIONS = {"होमगार्ड", "पी0आर0डी0"}
                                         for t_pt in st.session_state.thana_points_list:
                                             req_rk = t_pt["rank"]
                                             req_ct = t_pt["count"]
@@ -3331,12 +3511,40 @@ else:
 
                                             df_l_matched = df_l_shuffled[df_l_shuffled['designation'] == req_rk]
 
+                                            skip_this_point = False
+
+                                            # ✅ नई सुविधा: होमगार्ड/पी0आर0डी0 पदनाम — Excel के 'ड्यूटी_प्रकार'
+                                            # कॉलम में 'दिन'/'रात्रि' शब्द के आधार पर सिर्फ उसी पारी में नामित
+                                            # (शिफ्ट टाइप) कर्मियों में से चयन करें (df_l_shuffled पहले ही रैंडम
+                                            # शफ़ल है, इसलिए .head() लेना ही रैंडम चयन है)।
+                                            if req_rk in HOMEGUARD_PRD_DESIGNATIONS:
+                                                if "रात्रि" in req_duty_type_val or "रात" in req_duty_type_val:
+                                                    required_shift_val = "रात्रि की ड्यूटी"
+                                                elif "दिन" in req_duty_type_val:
+                                                    required_shift_val = "दिन की ड्यूटी"
+                                                else:
+                                                    required_shift_val = None
+
+                                                if required_shift_val is None:
+                                                    st.error(
+                                                        f"❌ '{req_nm}' पॉइंट हेतु '{req_rk}' पदनाम के लिए Excel के "
+                                                        f"'ड्यूटी_प्रकार' कॉलम में 'दिन' या 'रात्रि' शब्द होना अनिवार्य है — "
+                                                        f"जैसे 'होमगार्ड दिन ड्यूटी' या 'पी0आर0डी0 रात्रि ड्यूटी'।"
+                                                    )
+                                                    skip_this_point = True
+                                                else:
+                                                    df_l_matched = df_l_matched[df_l_matched['shift_type'] == required_shift_val]
+                                                    if len(df_l_matched) < req_ct:
+                                                        st.warning(
+                                                            f"⚠️ '{required_shift_val}' हेतु नामित '{req_rk}' कर्मी पर्याप्त "
+                                                            f"उपलब्ध नहीं हैं (उपलब्ध: {len(df_l_matched)}, आवश्यक: {req_ct})।"
+                                                        )
+
                                             # ✅ नई सुविधा: यदि यह ड्यूटी प्रकार "नामित ड्यूटी" (कार्यालय/कम्प्यूटर/
                                             # कस्टम) श्रेणी में है, तो केवल उन्हीं कर्मियों में से चुनें जिन्हें
                                             # कर्मी जोड़ते समय यह ड्यूटी प्रकार नामित किया गया था — और नामित कुल
                                             # संख्या से अधिक कभी न लगे।
-                                            skip_this_point = False
-                                            if req_duty_type_val in DESIGNATED_RESTRICTED_TYPES_SET:
+                                            if (not skip_this_point) and req_duty_type_val in DESIGNATED_RESTRICTED_TYPES_SET:
                                                 total_designated_count = int(
                                                     (df_l_all['designated_duty_type'] == req_duty_type_val).sum()
                                                 )
@@ -3487,66 +3695,85 @@ else:
  
             st.markdown("---")
             st.markdown("##### ➕ नया कर्मी जोड़ें")
- 
-            with st.form("add_employee_form_thana"):
-                ec1, ec2, ec3 = st.columns(3)
-                with ec1:
-                    new_pno = st.text_input("🔢 पी०एन०ओ० नंबर (PNO)", placeholder="उदा० 12345678", key="new_emp_pno").strip()
-                    new_mobile = st.text_input("📱 मोबाइल नम्बर", placeholder="10 अंकों का मोबाइल नंबर", key="new_emp_mobile", max_chars=10).strip()
-                with ec2:
-                    new_name = st.text_input("👤 कर्मी का नाम", placeholder="पूरा नाम दर्ज करें", key="new_emp_name").strip()
-                    new_designation = st.selectbox("🎖️ पदनाम (Designation)", DESIGNATION_LIST, key="new_emp_designation")
-                with ec3:
-                    new_designated_duty = st.selectbox(
-                        "📋 नामित ड्यूटी प्रकार (वैकल्पिक)",
-                        dynamic_designated_full_options,
-                        key="new_emp_designated_duty",
-                        help="यदि यह कर्मी हमेशा किसी निश्चित ड्यूटी (जैसे कार्यालय/कम्प्यूटर ड्यूटी) के लिए ही नामित है, तो यहाँ चुनें। ऑटो-ड्यूटी (Excel) में उसी ड्यूटी प्रकार के लिए सिर्फ नामित कर्मी ही चुने जाएँगे।"
+
+            # ✅ FIX: अब st.form का प्रयोग नहीं — क्योंकि होमगार्ड/पी0आर0डी0 पदनाम चुनते ही
+            # तुरंत बगल में "ड्यूटी प्रकार (पारी)" ड्रॉपडाउन दिखाना है, जो st.form के अन्दर
+            # सम्भव नहीं है (form के अन्दर बदलाव सिर्फ सेव बटन दबाने पर ही दिखते हैं)।
+            ec1, ec2, ec3 = st.columns(3)
+            with ec1:
+                new_pno = st.text_input("🔢 पी०एन०ओ० नंबर (PNO)", placeholder="उदा० 12345678", key="new_emp_pno").strip()
+                new_mobile = st.text_input("📱 मोबाइल नम्बर", placeholder="10 अंकों का मोबाइल नंबर", key="new_emp_mobile", max_chars=10).strip()
+            with ec2:
+                new_name = st.text_input("👤 कर्मी का नाम", placeholder="पूरा नाम दर्ज करें", key="new_emp_name").strip()
+                new_designation = st.selectbox("🎖️ पदनाम (Designation)", DESIGNATION_LIST, key="new_emp_designation")
+            with ec3:
+                # ✅ नई सुविधा: होमगार्ड / पी0आर0डी0 पदनाम चुनते ही तुरंत "ड्यूटी प्रकार (पारी)"
+                # ड्रॉपडाउन बगल में दिखेगा — सिर्फ 2 विकल्प: दिन की ड्यूटी / रात्रि की ड्यूटी
+                new_shift_type = None
+                if new_designation in {"होमगार्ड", "पी0आर0डी0"}:
+                    new_shift_type = st.selectbox(
+                        "⏰ ड्यूटी प्रकार (पारी) *",
+                        ["-- चयन करें --", "दिन की ड्यूटी", "रात्रि की ड्यूटी"],
+                        key="new_emp_shift_type",
+                        help="यह कर्मी हमेशा दिन में ड्यूटी करेगा या रात्रि में — यहाँ चुनें। 'विशेष ड्यूटी' टैब में होमगार्ड/पी0आर0डी0 ड्यूटी लगाते समय इसी पारी के अनुसार कर्मी रैंडमली चुने जाएँगे।"
                     )
- 
-                st.markdown("<br>", unsafe_allow_html=True)
-                btn_add_emp = st.form_submit_button("💾 कर्मी जोड़ें / सेव करें", use_container_width=True)
- 
-                if btn_add_emp:
-                    if not new_pno:
-                        st.error("❌ कृपया PNO नंबर दर्ज करें!")
-                    elif not new_name:
-                        st.error("❌ कृपया कर्मी का नाम दर्ज करें!")
-                    elif new_mobile and (not new_mobile.isdigit() or len(new_mobile) != 10):
-                        st.error("❌ मोबाइल नंबर 10 अंकों का होना चाहिए!")
-                    else:
-                        conn_add = get_db_connection()
-                        if conn_add is not None:
-                            try:
-                                cursor_add = conn_add.cursor()
-                                cursor_add.execute("SET NAMES utf8mb4;")
-                                cursor_add.execute(
-                                    "SELECT pno_number, emp_name, Thana FROM employees WHERE pno_number = %s",
-                                    [new_pno]
+                new_designated_duty = st.selectbox(
+                    "📋 नामित ड्यूटी प्रकार (वैकल्पिक)",
+                    dynamic_designated_full_options,
+                    key="new_emp_designated_duty",
+                    help="यदि यह कर्मी हमेशा किसी निश्चित ड्यूटी (जैसे कार्यालय/कम्प्यूटर ड्यूटी) के लिए ही नामित है, तो यहाँ चुनें। ऑटो-ड्यूटी (Excel) में उसी ड्यूटी प्रकार के लिए सिर्फ नामित कर्मी ही चुने जाएँगे।"
+                )
+
+            st.markdown("<br>", unsafe_allow_html=True)
+            btn_add_emp = st.button("💾 कर्मी जोड़ें / सेव करें", use_container_width=True, key="btn_add_emp_thana_v1")
+
+            if btn_add_emp:
+                if not new_pno:
+                    st.error("❌ कृपया PNO नंबर दर्ज करें!")
+                elif not new_name:
+                    st.error("❌ कृपया कर्मी का नाम दर्ज करें!")
+                elif new_mobile and (not new_mobile.isdigit() or len(new_mobile) != 10):
+                    st.error("❌ मोबाइल नंबर 10 अंकों का होना चाहिए!")
+                elif new_designation in {"होमगार्ड", "पी0आर0डी0"} and new_shift_type == "-- चयन करें --":
+                    st.error("❌ होमगार्ड/पी0आर0डी0 हेतु कृपया 'ड्यूटी प्रकार (पारी)' — दिन/रात्रि — अवश्य चुनें!")
+                else:
+                    conn_add = get_db_connection()
+                    if conn_add is not None:
+                        try:
+                            cursor_add = conn_add.cursor()
+                            cursor_add.execute("SET NAMES utf8mb4;")
+                            cursor_add.execute(
+                                "SELECT pno_number, emp_name, Thana FROM employees WHERE pno_number = %s",
+                                [new_pno]
+                            )
+                            existing = cursor_add.fetchone()
+                            if existing:
+                                st.warning(f"⚠️ यह PNO ({new_pno}) पहले से दर्ज है! नाम: {existing[1]}, थाना: {existing[2]}")
+                            else:
+                                designated_duty_val = (
+                                    new_designated_duty
+                                    if new_designated_duty in dynamic_designated_options
+                                    else None
                                 )
-                                existing = cursor_add.fetchone()
-                                if existing:
-                                    st.warning(f"⚠️ यह PNO ({new_pno}) पहले से दर्ज है! नाम: {existing[1]}, थाना: {existing[2]}")
-                                else:
-                                    designated_duty_val = (
-                                        new_designated_duty
-                                        if new_designated_duty in dynamic_designated_options
-                                        else None
-                                    )
-                                    cursor_add.execute(
-                                        "INSERT INTO employees (pno_number, emp_name, designation, Thana, mobile_number, designated_duty_type) VALUES (%s, %s, %s, %s, %s, %s)",
-                                        [new_pno, new_name, new_designation, assigned_thana, new_mobile if new_mobile else None, designated_duty_val]
-                                    )
-                                    conn_add.commit()
-                                    st.success(f"🎉 कर्मी **{new_name}** (PNO: {new_pno}) को **{assigned_thana}** में सफलतापूर्वक जोड़ दिया गया!")
-                                    time.sleep(1)
-                                    st.rerun()
-                            except Exception as e_add:
-                                st.error(f"डेटाबेस सेव त्रुटि: {e_add}")
-                            finally:
-                                if conn_add.is_connected():
-                                    cursor_add.close()
-                                    conn_add.close()
+                                shift_type_val = (
+                                    new_shift_type
+                                    if new_designation in {"होमगार्ड", "पी0आर0डी0"} and new_shift_type in {"दिन की ड्यूटी", "रात्रि की ड्यूटी"}
+                                    else None
+                                )
+                                cursor_add.execute(
+                                    "INSERT INTO employees (pno_number, emp_name, designation, Thana, mobile_number, designated_duty_type, shift_type) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                                    [new_pno, new_name, new_designation, assigned_thana, new_mobile if new_mobile else None, designated_duty_val, shift_type_val]
+                                )
+                                conn_add.commit()
+                                st.success(f"🎉 कर्मी **{new_name}** (PNO: {new_pno}) को **{assigned_thana}** में सफलतापूर्वक जोड़ दिया गया!")
+                                time.sleep(1)
+                                st.rerun()
+                        except Exception as e_add:
+                            st.error(f"डेटाबेस सेव त्रुटि: {e_add}")
+                        finally:
+                            if conn_add.is_connected():
+                                cursor_add.close()
+                                conn_add.close()
 
             # ✅ नई सुविधा: ऊपर वाले "नामित ड्यूटी प्रकार" ड्रॉपडाउन में नया कस्टम प्रकार जोड़ें
             st.markdown("---")
@@ -3588,22 +3815,166 @@ else:
                                 cursor_ddt_add.close()
                                 conn_ddt_add.close()
 
+            # ✅ नई सुविधा: थाना स्तर से एक साथ (Excel) कई कर्मियों का विवरण अपलोड करें
+            st.markdown("---")
+            st.markdown("##### 📊 Excel से कर्मियों का विवरण बल्क अपलोड करें")
+            with st.expander("📥 कर्मी Excel फाइल अपलोड करें", expanded=False):
+                st.markdown("""
+                <div style='background:#e8f4f8; padding:10px; border-radius:6px; color:#000;'>
+                <b>📋 Excel Format (कुल 6 कॉलम):</b><br>
+                Col 1: PNO_नंबर (अनिवार्य) | Col 2: कर्मी_का_नाम (अनिवार्य) |
+                Col 3: मोबाइल_नंबर (वैकल्पिक) | Col 4: पदनाम (अनिवार्य — सूची में से सही नाम लिखें)<br>
+                Col 5: नामित_ड्यूटी_प्रकार (वैकल्पिक — जैसे 'कार्यालय ड्यूटी'; लागू न हो तो खाली छोड़ें) |
+                Col 6: ड्यूटी_प्रकार_पारी (केवल होमगार्ड/पी0आर0डी0 हेतु अनिवार्य — 'दिन' या 'रात्रि' लिखें)
+                </div>
+                """, unsafe_allow_html=True)
+                st.caption("✅ मान्य पदनाम: " + ", ".join(DESIGNATION_LIST))
+
+                uploaded_emp_excel = st.file_uploader(
+                    "Excel (.xlsx/.xlsm) फाइल चुनें", type=["xlsx", "xlsm"], key="emp_bulk_excel_upload"
+                )
+
+                if uploaded_emp_excel is not None:
+                    try:
+                        df_emp_raw = pd.read_excel(uploaded_emp_excel)
+                        if df_emp_raw.shape[1] < 6:
+                            st.error("❌ Excel फाइल में कुल 6 कॉलम होने अनिवार्य हैं। कृपया निर्धारित प्रारूप में फाइल दोबारा तैयार करें।")
+                        else:
+                            df_emp_raw = df_emp_raw.iloc[:, :6].copy()
+                            df_emp_raw.columns = [
+                                'PNO_नंबर', 'कर्मी_का_नाम', 'मोबाइल_नंबर',
+                                'पदनाम', 'नामित_ड्यूटी_प्रकार', 'ड्यूटी_प्रकार_पारी'
+                            ]
+
+                            emp_row_errors = []
+                            conn_emp_chk = get_db_connection()
+                            existing_pnos_set = set()
+                            if conn_emp_chk is not None:
+                                try:
+                                    cursor_emp_chk = conn_emp_chk.cursor()
+                                    cursor_emp_chk.execute("SELECT pno_number FROM employees")
+                                    existing_pnos_set = set(norm_pno(r[0]) for r in cursor_emp_chk.fetchall())
+                                    cursor_emp_chk.close()
+                                except Exception:
+                                    pass
+                                finally:
+                                    conn_emp_chk.close()
+
+                            valid_rows_emp = []
+                            for ex_idx, ex_row in df_emp_raw.iterrows():
+                                row_label = f"पंक्ति {ex_idx + 2}"
+                                pno_val = str(ex_row['PNO_नंबर']).strip() if not pd.isna(ex_row['PNO_नंबर']) else ""
+                                name_val = str(ex_row['कर्मी_का_नाम']).strip() if not pd.isna(ex_row['कर्मी_का_नाम']) else ""
+                                mobile_val = str(ex_row['मोबाइल_नंबर']).strip() if not pd.isna(ex_row['मोबाइल_नंबर']) else ""
+                                desig_val = str(ex_row['पदनाम']).strip() if not pd.isna(ex_row['पदनाम']) else ""
+                                ddt_val = str(ex_row['नामित_ड्यूटी_प्रकार']).strip() if not pd.isna(ex_row['नामित_ड्यूटी_प्रकार']) else ""
+                                shift_raw_val = str(ex_row['ड्यूटी_प्रकार_पारी']).strip() if not pd.isna(ex_row['ड्यूटी_प्रकार_पारी']) else ""
+
+                                if not pno_val:
+                                    emp_row_errors.append(f"{row_label}: PNO_नंबर खाली है।")
+                                    continue
+                                pno_val_clean = norm_pno(pno_val)
+                                if not name_val:
+                                    emp_row_errors.append(f"{row_label} (PNO: {pno_val_clean}): कर्मी_का_नाम खाली है।")
+                                if desig_val not in DESIGNATION_LIST:
+                                    emp_row_errors.append(
+                                        f"{row_label} (PNO: {pno_val_clean}): पदनाम '{desig_val}' मान्य सूची में नहीं है।"
+                                    )
+                                if mobile_val and (not mobile_val.isdigit() or len(mobile_val) != 10):
+                                    emp_row_errors.append(f"{row_label} (PNO: {pno_val_clean}): मोबाइल नंबर 10 अंकों का होना चाहिए।")
+
+                                ddt_final = None
+                                if ddt_val and ddt_val not in {"लागू नहीं", "-- लागू नहीं (सामान्य ड्यूटी हेतु) --"}:
+                                    if ddt_val in dynamic_designated_options:
+                                        ddt_final = ddt_val
+                                    else:
+                                        emp_row_errors.append(
+                                            f"{row_label} (PNO: {pno_val_clean}): नामित_ड्यूटी_प्रकार '{ddt_val}' मान्य सूची में नहीं है। "
+                                            f"पहले इसे ऊपर 'नई नामित ड्यूटी प्रकार जोड़ें' से जोड़ें।"
+                                        )
+
+                                shift_final = None
+                                if desig_val in {"होमगार्ड", "पी0आर0डी0"}:
+                                    if "रात्रि" in shift_raw_val or "रात" in shift_raw_val:
+                                        shift_final = "रात्रि की ड्यूटी"
+                                    elif "दिन" in shift_raw_val:
+                                        shift_final = "दिन की ड्यूटी"
+                                    else:
+                                        emp_row_errors.append(
+                                            f"{row_label} (PNO: {pno_val_clean}): पदनाम '{desig_val}' हेतु ड्यूटी_प्रकार_पारी "
+                                            f"में 'दिन' या 'रात्रि' लिखना अनिवार्य है।"
+                                        )
+
+                                if pno_val_clean in existing_pnos_set:
+                                    emp_row_errors.append(f"{row_label} (PNO: {pno_val_clean}): यह PNO पहले से किसी थाने में दर्ज है — छोड़ दिया जाएगा।")
+                                    continue
+
+                                valid_rows_emp.append({
+                                    "pno": pno_val_clean, "name": name_val, "mobile": mobile_val if mobile_val else None,
+                                    "designation": desig_val, "designated_duty_type": ddt_final, "shift_type": shift_final
+                                })
+
+                            if emp_row_errors:
+                                st.warning("⚠️ निम्न पंक्तियों में समस्या मिली:")
+                                for err_msg in emp_row_errors:
+                                    st.error(f"❌ {err_msg}")
+
+                            if valid_rows_emp:
+                                st.success(f"✅ {len(valid_rows_emp)} कर्मी अपलोड हेतु तैयार हैं (सही पाए गए)।")
+                                st.dataframe(pd.DataFrame(valid_rows_emp), use_container_width=True, hide_index=True)
+
+                                if st.button(f"💾 {len(valid_rows_emp)} कर्मी थाने में सेव करें", type="primary", use_container_width=True, key="btn_emp_bulk_save_v1"):
+                                    conn_emp_bulk = get_db_connection()
+                                    if conn_emp_bulk is not None:
+                                        try:
+                                            cursor_emp_bulk = conn_emp_bulk.cursor()
+                                            cursor_emp_bulk.execute("SET NAMES utf8mb4;")
+                                            bulk_inserted = 0
+                                            for row_emp in valid_rows_emp:
+                                                cursor_emp_bulk.execute(
+                                                    "INSERT IGNORE INTO employees (pno_number, emp_name, designation, Thana, mobile_number, designated_duty_type, shift_type) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                                                    [row_emp['pno'], row_emp['name'], row_emp['designation'], assigned_thana,
+                                                     row_emp['mobile'], row_emp['designated_duty_type'], row_emp['shift_type']]
+                                                )
+                                                if cursor_emp_bulk.rowcount > 0:
+                                                    bulk_inserted += 1
+                                            conn_emp_bulk.commit()
+                                            cursor_emp_bulk.close()
+                                            conn_emp_bulk.close()
+                                            st.success(f"🎉 {bulk_inserted} कर्मी सफलतापूर्वक {assigned_thana} में जोड़ दिए गए!")
+                                            time.sleep(1.5)
+                                            st.rerun()
+                                        except Exception as e_emp_bulk:
+                                            st.error(f"डेटाबेस सेव त्रुटि: {e_emp_bulk}")
+                                            if conn_emp_bulk.is_connected():
+                                                conn_emp_bulk.close()
+                            else:
+                                st.info("ℹ️ कोई वैध पंक्ति नहीं मिली सेव करने हेतु।")
+                    except Exception as e_emp_xl:
+                        st.error(f"❌ Excel त्रुटि: {e_emp_xl}")
+
             st.markdown("---")
             st.markdown(f"##### 📋 {assigned_thana} - वर्तमान समस्त कर्मी सूची")
  
             conn_view = get_db_connection()
             if conn_view is not None:
                 try:
+                    # ✅ FIX: अब "नामित ड्यूटी प्रकार" (कार्यालय/कम्प्यूटर/कस्टम) एवं "पारी"
+                    # (दिन/रात्रि — होमगार्ड/पी0आर0डी0 हेतु) भी सूची में दिखेंगे ताकि साफ पता
+                    # चले कि किस कर्मी को क्या नामित किया गया है।
                     df_thana_staff = pd.read_sql("""
                         SELECT pno_number AS 'PNO नंबर', emp_name AS 'नाम',
-                               designation AS 'पदनाम', mobile_number AS 'मोबाइल नंबर'
+                               designation AS 'पदनाम', mobile_number AS 'मोबाइल नंबर',
+                               designated_duty_type AS 'नामित ड्यूटी प्रकार', shift_type AS 'पारी (दिन/रात्रि)'
                         FROM employees
                         WHERE Thana = %s
                         ORDER BY designation, emp_name ASC
                     """, conn_view, params=[assigned_thana])
                     conn_view.close()
- 
+
                     if not df_thana_staff.empty:
+                        df_thana_staff['नामित ड्यूटी प्रकार'] = df_thana_staff['नामित ड्यूटी प्रकार'].fillna("—")
+                        df_thana_staff['पारी (दिन/रात्रि)'] = df_thana_staff['पारी (दिन/रात्रि)'].fillna("—")
                         st.info(f"📊 **{assigned_thana}** में कुल **{len(df_thana_staff)}** कर्मी पंजीकृत हैं।")
                         st.dataframe(df_thana_staff.reset_index(drop=True), use_container_width=True)
                     else:
