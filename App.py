@@ -150,6 +150,27 @@ def is_duty_conflicting_with_existing(existing_duty_date, existing_duty_details,
 
     existing_start, existing_end = existing_range
     return duty_ranges_overlap(existing_start, existing_end, target_start_dt, target_end_dt)
+
+# ✅ नई सुविधा: किसी थाने के लिए उपलब्ध समस्त "नामित ड्यूटी प्रकार" (स्थायी 3 + थाना-विशिष्ट
+# कस्टम) की सूची लौटाता है — इसी सूची से "कर्मी जोड़ें" ड्रॉपडाउन और Excel रोटेशन दोनों काम करेंगे।
+def get_designated_duty_type_options(thana_name):
+    custom_types = []
+    conn_ddt = get_db_connection()
+    if conn_ddt is not None:
+        try:
+            cursor_ddt = conn_ddt.cursor()
+            cursor_ddt.execute("SET NAMES utf8mb4;")
+            cursor_ddt.execute(
+                "SELECT duty_type_name FROM thana_designated_duty_types WHERE thana_name = %s ORDER BY duty_type_name ASC",
+                [thana_name]
+            )
+            custom_types = [row[0] for row in cursor_ddt.fetchall()]
+            cursor_ddt.close()
+        except Exception:
+            pass
+        finally:
+            conn_ddt.close()
+    return DESIGNATED_DUTY_TYPES + [c for c in custom_types if c not in DESIGNATED_DUTY_TYPES]
  
 # =============================================================================
 # चरण 1: पोर्टल पेज कॉन्फ़िगरेशन
@@ -389,6 +410,32 @@ def check_and_initialize_database():
                 reviewed_at TIMESTAMP NULL DEFAULT NULL,
                 reviewed_by VARCHAR(50) DEFAULT NULL,
                 admin_remark VARCHAR(500) DEFAULT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+
+        # ✅ नई सुविधा: थाना-वार कस्टम "नामित ड्यूटी प्रकार" (जैसे कार्यालय/कम्प्यूटर ड्यूटी की
+        # तरह थाना खुद नए नामित ड्यूटी प्रकार जोड़ सके)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS thana_designated_duty_types (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                thana_name VARCHAR(150) NOT NULL,
+                duty_type_name VARCHAR(100) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY unique_thana_duty_type (thana_name, duty_type_name)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+
+        # ✅ नई सुविधा: नामित ड्यूटी प्रकार में राउण्ड-रॉबिन रोटेशन ट्रैकिंग — हर कर्मी की
+        # हर नामित ड्यूटी प्रकार में "अंतिम बार कब ड्यूटी लगी" यह दर्ज रहेगा, ताकि अगली बार
+        # सबसे पहले उन्हीं को प्राथमिकता मिले जिनकी बारी सबसे पुरानी है / कभी नहीं आई।
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS designated_duty_rotation (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                thana_name VARCHAR(150) NOT NULL,
+                pno_number VARCHAR(50) NOT NULL,
+                duty_type_name VARCHAR(100) NOT NULL,
+                last_used_date DATE DEFAULT NULL,
+                UNIQUE KEY unique_thana_pno_duty (thana_name, pno_number, duty_type_name)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
 
@@ -3261,7 +3308,8 @@ else:
                                         df_l_shuffled = df_l_pool.sample(frac=1).reset_index(drop=True)
  
                                         l_success_counter = 0
-                                        DESIGNATED_RESTRICTED_TYPES_SET = set(DESIGNATED_DUTY_TYPES)
+                                        # ✅ FIX: अब थाना-विशिष्ट कस्टम नामित ड्यूटी प्रकार भी शामिल
+                                        DESIGNATED_RESTRICTED_TYPES_SET = set(get_designated_duty_type_options(assigned_thana))
                                         for t_pt in st.session_state.thana_points_list:
                                             req_rk = t_pt["rank"]
                                             req_ct = t_pt["count"]
@@ -3283,10 +3331,10 @@ else:
 
                                             df_l_matched = df_l_shuffled[df_l_shuffled['designation'] == req_rk]
 
-                                            # ✅ नई सुविधा: यदि यह ड्यूटी प्रकार "नामित ड्यूटी" (कार्यालय
-                                            # ड्यूटी/कम्प्यूटर ड्यूटी/अन्य ड्यूटी) श्रेणी में है, तो केवल उन्हीं
-                                            # कर्मियों में से चुनें जिन्हें कर्मी जोड़ते समय यह ड्यूटी प्रकार
-                                            # नामित किया गया था — और नामित कुल संख्या से अधिक कभी न लगे।
+                                            # ✅ नई सुविधा: यदि यह ड्यूटी प्रकार "नामित ड्यूटी" (कार्यालय/कम्प्यूटर/
+                                            # कस्टम) श्रेणी में है, तो केवल उन्हीं कर्मियों में से चुनें जिन्हें
+                                            # कर्मी जोड़ते समय यह ड्यूटी प्रकार नामित किया गया था — और नामित कुल
+                                            # संख्या से अधिक कभी न लगे।
                                             skip_this_point = False
                                             if req_duty_type_val in DESIGNATED_RESTRICTED_TYPES_SET:
                                                 total_designated_count = int(
@@ -3301,6 +3349,39 @@ else:
                                                     skip_this_point = True
                                                 else:
                                                     df_l_matched = df_l_matched[df_l_matched['designated_duty_type'] == req_duty_type_val]
+
+                                                    # ✅ नई सुविधा: राउण्ड-रॉबिन रोटेशन — इस नामित ड्यूटी
+                                                    # प्रकार में जिस कर्मी की सबसे पहले (या कभी नहीं) ड्यूटी
+                                                    # लगी थी, उसे प्राथमिकता दें। जैसे: कुल 4 कर्मी नामित हैं,
+                                                    # आज 2 चुने गए — तो अगली बार पहले बाकी 2 की बारी आएगी,
+                                                    # उसके बाद पूरा चक्र दोबारा दोहराया जाएगा।
+                                                    rotation_last_used_map = {}
+                                                    conn_rot = get_db_connection()
+                                                    if conn_rot is not None:
+                                                        try:
+                                                            cursor_rot = conn_rot.cursor()
+                                                            cursor_rot.execute("SET NAMES utf8mb4;")
+                                                            cursor_rot.execute("""
+                                                                SELECT pno_number, last_used_date
+                                                                FROM designated_duty_rotation
+                                                                WHERE thana_name = %s AND duty_type_name = %s
+                                                            """, [assigned_thana, req_duty_type_val])
+                                                            for r_pno_rot, r_date_rot in cursor_rot.fetchall():
+                                                                rotation_last_used_map[norm_pno(r_pno_rot)] = r_date_rot
+                                                            cursor_rot.close()
+                                                        except Exception:
+                                                            pass
+                                                        finally:
+                                                            conn_rot.close()
+
+                                                    def _rotation_sort_key(pno_val):
+                                                        last_used = rotation_last_used_map.get(pno_val)
+                                                        # कभी इस्तेमाल न हुए कर्मी (last_used=None) सबसे पहले आएँगे
+                                                        return (last_used is not None, last_used or date.min)
+
+                                                    df_l_matched = df_l_matched.copy()
+                                                    df_l_matched['__rotation_sort__'] = df_l_matched['PNO_Clean'].apply(_rotation_sort_key)
+                                                    df_l_matched = df_l_matched.sort_values(by='__rotation_sort__', kind='stable').drop(columns='__rotation_sort__')
 
                                             if skip_this_point:
                                                 continue
@@ -3320,6 +3401,21 @@ else:
                                                         req_nm, assigned_thana, l_row['emp_name'], req_rk
                                                     ])
                                                     l_success_counter += 1
+
+                                                    # ✅ नई सुविधा: चयनित कर्मी की इस नामित ड्यूटी प्रकार में
+                                                    # "अंतिम प्रयोग तिथि" अपडेट करें, ताकि अगली बार बाकी बचे
+                                                    # कर्मियों की पहले बारी आए (राउण्ड-रॉबिन जारी रहे)।
+                                                    if req_duty_type_val in DESIGNATED_RESTRICTED_TYPES_SET:
+                                                        cursor_auto.execute("""
+                                                            INSERT INTO designated_duty_rotation
+                                                            (thana_name, pno_number, duty_type_name, last_used_date)
+                                                            VALUES (%s, %s, %s, %s)
+                                                            ON DUPLICATE KEY UPDATE last_used_date = %s
+                                                        """, [
+                                                            assigned_thana, l_row['PNO_Clean'], req_duty_type_val,
+                                                            local_auto_date, local_auto_date
+                                                        ])
+
                                                 df_l_shuffled = df_l_shuffled[~df_l_shuffled['PNO_Clean'].isin(df_l_selected['PNO_Clean'].tolist())]
                                             else:
                                                 if req_duty_type_val in DESIGNATED_RESTRICTED_TYPES_SET:
@@ -3376,6 +3472,10 @@ else:
         # =====================================================================
         with thana_tab3:
             st.markdown(f"#### 👤 {assigned_thana} - नया कर्मी जोड़ें / कर्मी विवरण")
+
+            # ✅ नई सुविधा: थाना-विशिष्ट कस्टम नामित ड्यूटी प्रकार भी ड्रॉपडाउन में शामिल करें
+            dynamic_designated_options = get_designated_duty_type_options(assigned_thana)
+            dynamic_designated_full_options = ["-- लागू नहीं (सामान्य ड्यूटी हेतु) --"] + dynamic_designated_options
  
             DESIGNATION_LIST = [
                 "निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
@@ -3399,7 +3499,7 @@ else:
                 with ec3:
                     new_designated_duty = st.selectbox(
                         "📋 नामित ड्यूटी प्रकार (वैकल्पिक)",
-                        DESIGNATED_DUTY_TYPE_OPTIONS,
+                        dynamic_designated_full_options,
                         key="new_emp_designated_duty",
                         help="यदि यह कर्मी हमेशा किसी निश्चित ड्यूटी (जैसे कार्यालय/कम्प्यूटर ड्यूटी) के लिए ही नामित है, तो यहाँ चुनें। ऑटो-ड्यूटी (Excel) में उसी ड्यूटी प्रकार के लिए सिर्फ नामित कर्मी ही चुने जाएँगे।"
                     )
@@ -3430,7 +3530,7 @@ else:
                                 else:
                                     designated_duty_val = (
                                         new_designated_duty
-                                        if new_designated_duty in DESIGNATED_DUTY_TYPES
+                                        if new_designated_duty in dynamic_designated_options
                                         else None
                                     )
                                     cursor_add.execute(
@@ -3447,7 +3547,47 @@ else:
                                 if conn_add.is_connected():
                                     cursor_add.close()
                                     conn_add.close()
- 
+
+            # ✅ नई सुविधा: ऊपर वाले "नामित ड्यूटी प्रकार" ड्रॉपडाउन में नया कस्टम प्रकार जोड़ें
+            st.markdown("---")
+            st.markdown("##### ➕ नई नामित ड्यूटी प्रकार जोड़ें (ऊपर वाले ड्रॉपडाउन में जुड़ेगी)")
+            st.caption("यहाँ जो नाम जोड़ेंगे, वह ऊपर 'नामित ड्यूटी प्रकार' ड्रॉपडाउन में आ जाएगा। फिर उस प्रकार में जितने कर्मी चाहें, कर्मी जोड़ते/एडिट करते समय असाइन कर दें।")
+            ddt_col_input, ddt_col_btn = st.columns([3, 1])
+            with ddt_col_input:
+                new_designated_type_name = st.text_input(
+                    "नए नामित ड्यूटी प्रकार का नाम", placeholder="उदा०: गश्त ड्यूटी, कोर्ट ड्यूटी", key="txt_new_designated_type_v1"
+                )
+            with ddt_col_btn:
+                st.write("")
+                st.write("")
+                if st.button("💾 सुरक्षित करें", type="secondary", use_container_width=True, key="btn_new_designated_type_v1"):
+                    if new_designated_type_name.strip() == "":
+                        st.error("⚠️ कृपया ड्यूटी प्रकार का नाम खाली न छोड़ें!")
+                    elif new_designated_type_name.strip() in DESIGNATED_DUTY_TYPES:
+                        st.warning("⚠️ यह प्रकार पहले से मौजूद है (स्थायी सूची में)।")
+                    else:
+                        conn_ddt_add = get_db_connection()
+                        if conn_ddt_add is not None:
+                            try:
+                                cursor_ddt_add = conn_ddt_add.cursor()
+                                cursor_ddt_add.execute("SET NAMES utf8mb4;")
+                                cursor_ddt_add.execute(
+                                    "INSERT IGNORE INTO thana_designated_duty_types (thana_name, duty_type_name) VALUES (%s, %s)",
+                                    [assigned_thana, new_designated_type_name.strip()]
+                                )
+                                conn_ddt_add.commit()
+                                if cursor_ddt_add.rowcount > 0:
+                                    st.success(f"🎉 '{new_designated_type_name.strip()}' सफलतापूर्वक जोड़ा गया! अब यह ऊपर के ड्रॉपडाउन में उपलब्ध है।")
+                                    time.sleep(1.5)
+                                    st.rerun()
+                                else:
+                                    st.warning("⚠️ यह प्रकार पहले से इस थाने में मौजूद है।")
+                            except Exception as e_ddt_add:
+                                st.error(f"त्रुटि: {e_ddt_add}")
+                            finally:
+                                cursor_ddt_add.close()
+                                conn_ddt_add.close()
+
             st.markdown("---")
             st.markdown(f"##### 📋 {assigned_thana} - वर्तमान समस्त कर्मी सूची")
  
