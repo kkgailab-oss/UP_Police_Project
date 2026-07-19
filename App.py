@@ -35,33 +35,53 @@ def norm_pno(v):
         return str(int(float(s)))
     except Exception:
         return s
-    def render_sidebar_nav(nav_key, options, title="📂 मेनू"):
-    
-    # options: [(key, label), ...] की सूची
-    # साइडबार में बटन दिखाता है, चयनित बटन को हल्के पीले रंग से हाइलाइट करता है,
-    # और सिर्फ चयनित 'key' को वापस करता है।
-    
-     valid_keys = [k for k, _ in options]
+
+# ✅ FIX: यह फंक्शन पहले गलती से norm_pno के अंदर (अप्रयुक्त/टूटा हुआ) था — अब सही जगह पर,
+# ☰ एक्सपैंड/कोलैप्स बटन सहित। यही फंक्शन HQ व थाना दोनों के टैब मेनू बनाएगा।
+def render_sidebar_nav(nav_key, options, title="📂 मेनू"):
+    """
+    options: [(key, label), ...] की सूची।
+    साइडबार में बटन दिखाता है (Streamlit के अपने "<<"/">>" तीर से खुलता/बंद होता है),
+    चयनित बटन को हल्के पीले रंग में हाइलाइट करता है (type='primary' आधारित —
+    पोज़िशन आधारित तरीके से भरोसेमंद), मुख्य क्षेत्र में चयनित टैब का नाम हेडिंग
+    के रूप में दिखाता है, और सिर्फ चयनित 'key' को वापस करता है।
+    """
+    valid_keys = [k for k, _ in options]
+    labels_map = dict(options)
     if nav_key not in st.session_state or st.session_state[nav_key] not in valid_keys:
         st.session_state[nav_key] = valid_keys[0]
 
     st.sidebar.markdown(f"### {title}")
     for opt_key, opt_label in options:
-        if st.sidebar.button(opt_label, key=f"{nav_key}_btn_{opt_key}", use_container_width=True):
+        is_active = (opt_key == st.session_state[nav_key])
+        if st.sidebar.button(
+            opt_label, key=f"{nav_key}_btn_{opt_key}", use_container_width=True,
+            type=("primary" if is_active else "secondary")
+        ):
             st.session_state[nav_key] = opt_key
             st.rerun()
 
-    active_idx = valid_keys.index(st.session_state[nav_key])
-    st.markdown(f"""
+    st.markdown("""
         <style>
-        section[data-testid="stSidebar"] div[data-testid="stButton"]:nth-of-type({active_idx + 1}) button {{
+        section[data-testid="stSidebar"] button[kind="primary"] {
             background-color: #FFF3B0 !important;
             color: #000000 !important;
             border: 2px solid #FFD700 !important;
             font-weight: bold !important;
-        }}
+        }
+        section[data-testid="stSidebar"] button[kind="primary"]:hover {
+            background-color: #FFE580 !important;
+            color: #000000 !important;
+        }
         </style>
     """, unsafe_allow_html=True)
+
+    st.markdown(
+        f"<h3 style='color:#002147; border-left:6px solid #FFD700; padding-left:12px; margin-top:0;'>"
+        f"{labels_map[st.session_state[nav_key]]}</h3>",
+        unsafe_allow_html=True
+    )
+    st.markdown("<hr style='margin-top:0;'>", unsafe_allow_html=True)
 
     return st.session_state[nav_key]
 
@@ -181,7 +201,7 @@ st.set_page_config(
     page_title="जिला पुलिस डेली ड्यूटी पोर्टल - बलरामपुर",
     page_icon="🚓",
     layout="wide",
-    initial_sidebar_state="collapsed"
+    initial_sidebar_state="expanded"
 )
  
 st.markdown("""
@@ -193,9 +213,21 @@ st.markdown("""
     .main p, .main label, .main span:not([style*="color"]) {
         color: #000000 !important;
     }
-    #MainMenu, header, footer, [data-testid="stHeader"], .stAppHeader {
+    /* ✅ FIX: .stAppHeader को कभी display:none मत करें — इसी के अंदर साइडबार का
+    "<<"/">>" कोलैप्स/एक्सपैंड तीर बटन होता है। सिर्फ MainMenu व footer छिपाएँगे। */
+    #MainMenu, footer {
         visibility: hidden !important;
         display: none !important;
+    }
+    [data-testid="stHeader"], .stAppHeader {
+        background: transparent !important;
+        height: 2.5rem !important;
+        min-height: 2.5rem !important;
+    }
+    /* ✅ साइडबार की चौड़ाई तय — कोई transform/display/visibility जबरदस्ती नहीं,
+    ताकि तीर से खुलना/बंद होना Streamlit के अपने तरीके से सामान्य रूप से चले। */
+    section[data-testid="stSidebar"] {
+        min-width: 280px;
     }
     .block-container {
         padding-top: 1.5rem !important;
@@ -624,7 +656,7 @@ if "tab1_last_date" not in st.session_state:
 # =============================================================================
 if not st.session_state.logged_in:
     st.markdown("<br><br>", unsafe_allow_html=True)
-    col_c1, col_center, col_c2 = st.columns([1, 2, 1])
+    col_c1, col_center, col_c2 = st.columns([0.5, 3, 0.5])
 
     if "hq_direct_login" not in st.session_state:
         st.session_state.hq_direct_login = False
@@ -650,7 +682,10 @@ if not st.session_state.logged_in:
                 if st.button("🔓 सुरक्षा लॉगिन सत्यापित करें", use_container_width=True, key="hq_login_btn"):
                     u_clean = username_input.strip()
                     p_clean = password_input.strip()
-                    if u_clean in USER_CREDENTIALS and USER_CREDENTIALS[u_clean] == p_clean:
+                    # ✅ FIX: HQ Direct Login सिर्फ "hq_master" यूज़रनेम के लिए ही मान्य होगा —
+                    # किसी थाने का यूज़रनेम/पासवर्ड यहाँ से लॉगिन नहीं होने देंगे, भले ही वह
+                    # USER_CREDENTIALS डिक्शनरी में सही क्यों न हो।
+                    if u_clean == "hq_master" and u_clean in USER_CREDENTIALS and USER_CREDENTIALS[u_clean] == p_clean:
                         st.session_state.logged_in = True
                         st.session_state.user_role = u_clean
                         st.success("✅ क्रेडेंशियल्स सत्यापित! सुरक्षित सत्र प्रारंभ हो रहा है...")
@@ -663,47 +698,57 @@ if not st.session_state.logged_in:
             # ✅ थाना उपयोगकर्ता हेतु जनपद → सर्किल → थाना कैस्केडिंग चयन
             # =====================================================================
             else:
-                st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>📍 जनपद / सर्किल / थाना चयन</h4>", unsafe_allow_html=True)
+                st.markdown("<h4 style='color:#002147; margin-top:0; margin-bottom:8px; text-align:center;'>📍 जनपद / सर्किल / थाना चयन</h4>", unsafe_allow_html=True)
 
-                selected_district = st.selectbox(
-                    "🗺️ कृपया अपना जनपद चुनें", DISTRICT_LIST, key="login_district_select"
-                )
-
-                if selected_district == "-- कृपया अपना जनपद चुनें --":
-                    st.info("ℹ️ कृपया आगे बढ़ने हेतु पहले अपना जनपद चुनें।")
-
-                elif selected_district != "बलरामपुर":
-                    st.warning(f"⚠️ जनपद **{selected_district}** हेतु पोर्टल शीघ्र ही उपलब्ध होगा। कृपया प्रतीक्षा करें।")
-
-                else:
-                    circle_options = ["-- कृपया सर्किल चुनें --"] + list(CIRCLE_THANA_MAP.keys())
-                    selected_circle = st.selectbox(
-                        "🧭 कृपया सर्किल चुनें", circle_options, key="login_circle_select"
+                lc1, lc2, lc3 = st.columns(3)
+                with lc1:
+                    selected_district = st.selectbox(
+                        "🗺️ जनपद चुनें", DISTRICT_LIST, key="login_district_select"
                     )
 
-                    if selected_circle == "-- कृपया सर्किल चुनें --":
-                        st.info("ℹ️ कृपया आगे बढ़ने हेतु सर्किल चुनें।")
-                    else:
-                        thana_options = ["-- कृपया थाना चुनें --"] + CIRCLE_THANA_MAP[selected_circle]
-                        selected_thana_login = st.selectbox(
-                            "🏢 कृपया थाना चुनें", thana_options, key="login_thana_select"
+                selected_circle = "-- कृपया सर्किल चुनें --"
+                selected_thana_login = "-- कृपया थाना चुनें --"
+
+                if selected_district == "-- कृपया अपना जनपद चुनें --":
+                    st.caption("ℹ️ कृपया आगे बढ़ने हेतु पहले अपना जनपद चुनें।")
+                elif selected_district != "बलरामपुर":
+                    st.caption(f"⚠️ जनपद **{selected_district}** हेतु पोर्टल शीघ्र ही उपलब्ध होगा।")
+                else:
+                    with lc2:
+                        circle_options = ["-- कृपया सर्किल चुनें --"] + list(CIRCLE_THANA_MAP.keys())
+                        selected_circle = st.selectbox(
+                            "🧭 सर्किल चुनें", circle_options, key="login_circle_select"
                         )
 
-                        if selected_thana_login == "-- कृपया थाना चुनें --":
-                            st.info("ℹ️ कृपया आगे बढ़ने हेतु थाना चुनें।")
-                        else:
-                            st.success(f"✅ चयनित: {selected_district} → {selected_circle} → {selected_thana_login}")
-                            st.markdown("<hr style='border-top: 1px dashed #002147;'>", unsafe_allow_html=True)
-                            st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>🔐 लॉगिन ऑथेंटिकेशन</h4>", unsafe_allow_html=True)
-                            username_input = st.text_input("👤 यूज़रनेम (CUG मोबाइल नंबर)", placeholder="यहाँ दर्ज करें...", key="th_login_username")
-                            password_input = st.text_input("🔑 पासवर्ड (Secure Password)", type="password", placeholder="••••••••", key="th_login_password")
+                    if selected_circle == "-- कृपया सर्किल चुनें --":
+                        st.caption("ℹ️ कृपया आगे बढ़ने हेतु सर्किल चुनें।")
+                    else:
+                        with lc3:
+                            thana_options = ["-- कृपया थाना चुनें --"] + CIRCLE_THANA_MAP[selected_circle]
+                            selected_thana_login = st.selectbox(
+                                "🏢 थाना चुनें", thana_options, key="login_thana_select"
+                            )
 
-                            st.markdown("<br>", unsafe_allow_html=True)
+                        if selected_thana_login == "-- कृपया थाना चुनें --":
+                            st.caption("ℹ️ कृपया आगे बढ़ने हेतु थाना चुनें।")
+                        else:
+                            st.markdown(
+                                f"<p style='color:#1a7a1a; font-weight:bold; margin:6px 0;'>"
+                                f"✅ चयनित: {selected_district} → {selected_circle} → {selected_thana_login}</p>",
+                                unsafe_allow_html=True
+                            )
+                            st.markdown("<hr style='margin:8px 0; border-top: 1px dashed #002147;'>", unsafe_allow_html=True)
+
+                            lg1, lg2 = st.columns(2)
+                            with lg1:
+                                username_input = st.text_input("👤 यूज़रनेम (CUG मोबाइल नंबर)", placeholder="यहाँ दर्ज करें...", key="th_login_username")
+                            with lg2:
+                                password_input = st.text_input("🔑 पासवर्ड", type="password", placeholder="••••••••", key="th_login_password")
+
                             if st.button("🔓 सुरक्षा लॉगिन सत्यापित करें", use_container_width=True, key="th_login_btn"):
                                 u_clean = username_input.strip()
                                 p_clean = password_input.strip()
                                 if u_clean in USER_CREDENTIALS and USER_CREDENTIALS[u_clean] == p_clean:
-                                    # ✅ नई सुविधा: यूज़रनेम का असली थाना, चयनित थाने से मैच होना अनिवार्य
                                     actual_thana_for_user = THANA_MAPPING.get(u_clean)
                                     if actual_thana_for_user != selected_thana_login:
                                         st.error(
@@ -719,21 +764,16 @@ if not st.session_state.logged_in:
                                 else:
                                     st.error("❌ अमान्य यूज़रनेम अथवा पासवर्ड! कृपया सही विवरण दर्ज करें।")
 
-                st.markdown("<br>", unsafe_allow_html=True)
-                st.markdown("<hr style='border-top: 1px dashed #999999;'>", unsafe_allow_html=True)
+                st.markdown("<hr style='margin:10px 0; border-top: 1px dashed #999999;'>", unsafe_allow_html=True)
                 if st.button("🏛️ मुख्यालय (HQ) उपयोगकर्ता हैं? यहाँ क्लिक करें", use_container_width=True, key="hq_shortcut_btn"):
                     st.session_state.hq_direct_login = True
                     st.rerun()
- 
 # =============================================================================
 # चरण 6: Authenticated Frame
 # =============================================================================
 else:
-    st_col_time1, st_col_time2, st_col_time3 = st.columns([1.5, 5, 1.5])
- 
- 
-    st.markdown("<br>", unsafe_allow_html=True)
- 
+    # ✅ FIX: पहले यहाँ एक अप्रयुक्त (खाली) कॉलम-लाइन थी जो सिर्फ बेवजह खाली जगह बना
+    # रही थी — हटा दी गई, ताकि पेज ऊपर से ज़्यादा कॉम्पैक्ट दिखे।
     col_main_title, col_refresh_panel, col_logout_panel = st.columns([7, 1.5, 1.5])
     with col_main_title:
         st.markdown("### <span style='color:#002147;'>🚓बलरामपुर पुलिस ड्यूटी पोर्टल यू0पी0</span>", unsafe_allow_html=True)
@@ -808,17 +848,18 @@ else:
 
         hq_tab5_label = f"🔔 ड्यूटी संशोधन अनुरोध ({pending_dm_count})" if pending_dm_count > 0 else "🔔 ड्यूटी संशोधन अनुरोध"
 
-        hq_tab1, hq_tab2, hq_tab3, hq_tab4, hq_tab5, hq_tab6 = st.tabs([
-            "📋 लाइव ड्यूटी ट्रैकर ",
-            "👮 जनपद कर्मी मास्टर खोज ",
-            "🤖 स्मार्ट ऑटो-ड्यूटी जनरेटर (HQ)",
-            "📅 डेट रेंज रिपोर्ट (Excel)",
-            hq_tab5_label,
-            "⭐ विशेष ड्यूटी"
-        ])
+        hq_nav_options = [
+            ("tab1", "📋 लाइव ड्यूटी ट्रैकर"),
+            ("tab2", "👮 जनपद कर्मी मास्टर खोज"),
+            ("tab3", "🤖 स्मार्ट ऑटो-ड्यूटी जनरेटर (HQ)"),
+            ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
+            ("tab5", hq_tab5_label),
+            ("tab6", "⭐ विशेष ड्यूटी"),
+        ]
+        hq_selected_nav = render_sidebar_nav("hq_nav_key", hq_nav_options, title="📂 मुख्यालय मेनू")
  
         # --- HQ Tab 1: Live Duty Tracker ---
-        with hq_tab1:
+        if hq_selected_nav == "tab1":
             st.markdown("#### 🔍 दैनिक विंग फ़िल्टर एवं लाइव ऑडिट टूल्स")
             c1, c2, c3 = st.columns(3)
             with c1:
@@ -1150,7 +1191,7 @@ else:
  
         # --- HQ Tab 2: Staff Search ---
         # --- HQ Tab 2: Staff Search ---
-        with hq_tab2:
+        elif hq_selected_nav == "tab2":
             st.markdown("#### 🔍 एडवांस्ड सिपाही/अधिकारी खोज इंजन (क्रॉस-मैपिंग)")
 
             # ✅ नई सुविधा: किसी थाने के समस्त कर्मियों का डेटा एक साथ डिलीट करना
@@ -1308,7 +1349,7 @@ else:
                             st.dataframe(df_master_view, use_container_width=True)
  
         # --- HQ Tab 3: Auto Duty ---
-        with hq_tab3:
+        elif hq_selected_nav == "tab3":
             st.markdown("### 🤖 ऑटोमेटिक रैंडमाइजेशन ड्यूटी आवंटन (मुख्यालय)")
             ac1, ac2 = st.columns(2)
             with ac1:
@@ -1484,7 +1525,7 @@ else:
                     except Exception as e_engine:
                         st.error(f"इंजन विफलता: {e_engine}")
                         # --- HQ Tab 4: दिनांक रेंज रिपोर्ट (Excel डाउनलोड सहित) ---
-        with hq_tab4:
+        elif hq_selected_nav == "tab4":
             st.markdown("### 📅 दिनांक रेंज रिपोर्ट — पुराना डेटा खोजें एवं Excel डाउनलोड करें")
             rc1, rc2, rc3 = st.columns(3)
             with rc1:
@@ -1571,7 +1612,7 @@ else:
                 )
 
         # --- HQ Tab 6: Special Duty Grid View ---
-        with hq_tab6:
+        elif hq_selected_nav == "tab6":
             st.markdown("### ⭐ मुख्यालय विशेष ड्यूटी ग्रिड व्यू")
             sp_hq_col1, sp_hq_col2 = st.columns(2)
             with sp_hq_col1:
@@ -1621,7 +1662,7 @@ else:
                         conn_hq_special_view.close()
 
         # --- HQ Tab 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थान अनुरोध प्रबन्धन ---
-        with hq_tab5:
+        elif hq_selected_nav == "tab5":
             st.markdown("### 🔔 ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध प्रबन्धन")
             st.caption("थाना स्तर से आई अनुरोधों को यहाँ से स्वीकृत या अस्वीकृत करें। स्वीकृति होते ही सम्बंधित कर्मी तुरंत उस ड्यूटी से हटकर रिजर्व/उपलब्ध सूची में आ जाएगा।")
 
@@ -1844,20 +1885,21 @@ else:
         assigned_thana = THANA_MAPPING.get(st.session_state.user_role, "अज्ञात थाना विंग")
         st.markdown(f"<h1 style='color:#002147; margin-top:0;'>🛡️ थाना  - {assigned_thana}</h1>", unsafe_allow_html=True)
  
-        thana_tab1, thana_tab2, thana_tab3, thana_tab4, thana_tab5, thana_tab6, thana_tab7 = st.tabs([
-            "✍️ दैनिक ड्यूटी मैनुअल FEEDING (रजिस्टर विंग)",
-            "🤖 स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन",
-            "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें",
-            "📅 डेट रेंज रिपोर्ट (Excel)",
-            "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध",
-            "⭐ विशेष ड्यूटी",
-            "📊 आज की ड्यूटी स्थिति (लाइव)"
-        ])
+        thana_nav_options = [
+            ("tab1", "✍️ दैनिक ड्यूटी मैनुअल FEEDING (रजिस्टर विंग)"),
+            ("tab2", "🤖 स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन"),
+            ("tab3", "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें"),
+            ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
+            ("tab5", "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध"),
+            ("tab6", "⭐ विशेष ड्यूटी"),
+            ("tab7", "📊 आज की ड्यूटी स्थिति (लाइव)"),
+        ]
+        thana_selected_nav = render_sidebar_nav("thana_nav_key", thana_nav_options, title="📂 थाना मेनू")
  
         # =====================================================================
         # THANA TAB 6: Special Duty
         # =====================================================================
-        with thana_tab6:
+        if thana_selected_nav == "tab6":
             st.markdown(f"#### ⭐ {assigned_thana} - विशेष ड्यूटी प्रविष्टि")
             st.caption("यह टैब अलग से विशेष ड्यूटी जैसे संतरी, होमगार्ड, महिला हेल्पडेस्क, मेडिकल, साइबर हेल्पडेस्क आदि के लिए है।")
 
@@ -2597,7 +2639,7 @@ else:
         # =====================================================================
         # THANA TAB 1: Manual Feeding — FULLY FIXED
         # =====================================================================
-        with thana_tab1:
+        elif thana_selected_nav == "tab1":
             st.markdown(f"#### 📝 {assigned_thana} - दैनिक ड्यूटी मैनुअल प्रविष्टि")
  
             st.markdown("### 🎯 ड्यूटी तारीख एवं कैटेगरी चुनें")
@@ -3106,7 +3148,7 @@ else:
         # =====================================================================
         # THANA TAB 2: Auto Duty
         # =====================================================================
-        with thana_tab2:
+        elif thana_selected_nav == "tab2":
             st.markdown(f"#### 🤖 {assigned_thana} - लोकल ऑटो-ड्यूटी आवंटन")
             local_auto_date = st.date_input(
                 "आवंटन तिथि का चयन करें",
@@ -3413,8 +3455,16 @@ else:
                             df_free = pd.DataFrame(l_free_pool)
                             grouped_free = df_free.groupby('designation')
  
-                            for designation, group in grouped_free:
-                                with st.expander(f"👮 पद: {designation} (कुल: {len(group)})"):
+                            designation_tab_labels = ["👉 पद चुनें"] + [
+                                f"👮 {designation} ({len(group)})" for designation, group in grouped_free
+                            ]
+                            designation_tabs = st.tabs(designation_tab_labels)
+
+                            with designation_tabs[0]:
+                                st.info("ℹ️ ऊपर किसी पद के टैब पर क्लिक करें, उसी पद के कर्मियों की सूची यहाँ दिखेगी।")
+
+                            for tab_item, (designation, group) in zip(designation_tabs[1:], grouped_free):
+                                with tab_item:
                                     cols = st.columns(2)
                                     for idx, row in group.reset_index().iterrows():
                                         p_code_l = str(row['PNO_Clean'])
@@ -3426,26 +3476,10 @@ else:
                                             )
                                             if is_checked:
                                                 th_final_selected_pnos.append(p_code_l)
- 
-                            st.markdown("<hr>", unsafe_allow_html=True)
-                            st.markdown("#### 🎯 ड्यूटी पॉइंट मैपिंग")
- 
-                            ltc1, ltc2, ltc3 = st.columns([3, 2, 1])
-                            with ltc1:
-                                l_pt_name = st.text_input("स्थानीय पॉइंट का नाम", "", key="th_pt_name_v6")
-                            with ltc2:
-                                l_pt_rank = st.selectbox("वांछित पद संवर्ग", sorted(list(df_l_all['designation'].unique())), key="th_pt_rk_v6")
-                            with ltc3:
-                                l_pt_count = st.number_input("आवश्यक नफरी", min_value=1, value=1, key="th_pt_cnt_v6")
- 
-                            if st.button("➕ स्थानीय पॉइंट जोड़ें", key="th_btn_add_pt_v6", use_container_width=True):
-                                if l_pt_name.strip():
-                                    st.session_state.thana_points_list.append({
-                                        "name": l_pt_name.strip(), "rank": l_pt_rank, "count": int(l_pt_count)
-                                    })
-                                    st.rerun()
- 
+
                             if st.session_state.thana_points_list:
+                                st.markdown("<hr>", unsafe_allow_html=True)
+                                st.markdown("#### 📋 चयनित ड्यूटी पॉइंट सूची (Excel से जोड़े गए)")
                                 st.table(pd.DataFrame(st.session_state.thana_points_list))
                                 if st.button("🗑️ स्थानीय सूची साफ़ करें", key="th_clear_pts_btn_v6", use_container_width=True):
                                     st.session_state.thana_points_list = []
@@ -3678,7 +3712,7 @@ else:
         # =====================================================================
         # THANA TAB 3: Staff Management
         # =====================================================================
-        with thana_tab3:
+        elif thana_selected_nav == "tab3":
             st.markdown(f"#### 👤 {assigned_thana} - नया कर्मी जोड़ें / कर्मी विवरण")
 
             # ✅ नई सुविधा: थाना-विशिष्ट कस्टम नामित ड्यूटी प्रकार भी ड्रॉपडाउन में शामिल करें
@@ -4089,7 +4123,7 @@ else:
                     # =====================================================================
         # THANA TAB 4: दिनांक रेंज रिपोर्ट (Excel डाउनलोड सहित)
         # =====================================================================
-        with thana_tab4:
+        elif thana_selected_nav == "tab4":
             st.markdown(f"### 📅 {assigned_thana} - दिनांक रेंज रिपोर्ट एवं Excel डाउनलोड")
             trc1, trc2 = st.columns(2)
             with trc1:
@@ -4173,7 +4207,7 @@ else:
         # =====================================================================
         # THANA TAB 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध
         # =====================================================================
-        with thana_tab5:
+        elif thana_selected_nav == "tab5":
             st.markdown(f"#### ✏️ {assigned_thana} - ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध")
             st.info(
                 "ℹ️ आकस्मिक परिस्थिति में पूर्व-निर्धारित ड्यूटी में परिवर्तन हेतु यहाँ से मुख्यालय को अनुरोध भेजें। "
@@ -4400,7 +4434,7 @@ else:
         # =====================================================================
         # THANA TAB 7: आज की ड्यूटी स्थिति (लाइव)
         # =====================================================================
-        with thana_tab7:
+        elif thana_selected_nav == "tab7":
             st.markdown(f"### 📊 {assigned_thana} - आज की ड्यूटी स्थिति (लाइव)")
 
             try:
