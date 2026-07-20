@@ -102,7 +102,7 @@ def strip_duty_datetime_range(duty_details_text):
     सिर्फ डिस्प्ले के लिए — ड्यूटी विवरण में से '| DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM' या
     '- DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM' हिस्सा हटा देता है (क्योंकि यह अलग कॉलम में
     पहले से दिख रहा है)। ✅ FIX: पहले सिर्फ '|' वाला पैटर्न हटता था, अब '-' वाला भी हटेगा
-    (जैसे कार्यालय/कम्प्यूटर/संतरी ड्यूटी में '-' के बाद तारीख जुड़ती है)।
+    (जैसे कार्यालय/कम्प्यूटर/संतरी ड्यूटी में '-' के बाद दिनांक जुड़ती है)।
     """
     import re
     text = str(duty_details_text or "")
@@ -831,29 +831,14 @@ else:
             pass
  
         # ✅ नई सुविधा: लंबित ड्यूटी संशोधन अनुरोध की सूचना (नोटिफिकेशन)
-        pending_dm_count = 0
-        try:
-            conn_dm_badge = get_db_connection()
-            if conn_dm_badge is not None:
-                cursor_dm_badge = conn_dm_badge.cursor()
-                cursor_dm_badge.execute("SELECT COUNT(*) FROM duty_modification_requests WHERE status = 'लंबित'")
-                pending_dm_count = cursor_dm_badge.fetchone()[0]
-                cursor_dm_badge.close()
-                conn_dm_badge.close()
-        except Exception:
-            pending_dm_count = 0
-
-        if pending_dm_count > 0:
-            st.error(f"🔔 **नई सूचना:** {pending_dm_count} ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध लंबित हैं — कृपया '🔔 ड्यूटी संशोधन अनुरोध' टैब में जाकर समीक्षा करें।")
-
-        hq_tab5_label = f"🔔 ड्यूटी संशोधन अनुरोध ({pending_dm_count})" if pending_dm_count > 0 else "🔔 ड्यूटी संशोधन अनुरोध"
-
+        # ✅ FIX: ड्यूटी संशोधन अनुरोध अब थाना स्तर से ही स्वीकृत/अस्वीकृत होते हैं —
+        # इसलिए HQ पर अब सिर्फ "इतिहास" टैब रहेगा, लंबित अनुरोध / नोटिफिकेशन बैज हटा दिया गया।
         hq_nav_options = [
             ("tab1", "📋 लाइव ड्यूटी ट्रैकर"),
             ("tab2", "👮 जनपद कर्मी मास्टर खोज"),
             ("tab3", "🤖 स्मार्ट ऑटो-ड्यूटी जनरेटर (HQ)"),
             ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
-            ("tab5", hq_tab5_label),
+            ("tab5", "📜 ड्यूटी संशोधन अनुरोध इतिहास"),
             ("tab6", "⭐ विशेष ड्यूटी"),
         ]
         hq_selected_nav = render_sidebar_nav("hq_nav_key", hq_nav_options, title="📂 मुख्यालय मेनू")
@@ -868,20 +853,20 @@ else:
                 target_track_thana = st.selectbox("थाना फ़िल्टर", ["जनपद के सभी थाने"] + THANA_LIST, key="hq_track_thana_v6")
             with c3:
                 target_track_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="hq_track_duty_v6")
- # ✅ नई सुविधा: किसी थाने की किसी तारीख की समस्त ड्यूटी (मैनुअल+ऑटो+विशेष+अवकाश)
+ # ✅ नई सुविधा: किसी थाने की किसी दिनांक की समस्त ड्यूटी (मैनुअल+ऑटो+विशेष+अवकाश)
             # को एक झटके में डिलीट करना — गलत ड्यूटी लगने की स्थिति में उपयोग हेतु।
-            # डिलीट होते ही सम्बंधित सभी कर्मी उस तारीख के लिए स्वतः "उपलब्ध" सूची में आ जाएंगे
+            # डिलीट होते ही सम्बंधित सभी कर्मी उस दिनांक के लिए स्वतः "उपलब्ध" सूची में आ जाएंगे
             # और थाना दुबारा सही ड्यूटी लगा सकेगा।
             st.markdown("---")
             with st.expander("🗑️ किसी थाने की पूरी ड्यूटी डिलीट करें (आपातकालीन सुधार)", expanded=False):
                 st.warning(
-                    "⚠️ यह विकल्प चयनित तारीख की चयनित थाने की **समस्त ड्यूटी (मैनुअल + ऑटो + विशेष + अवकाश)** "
-                    "स्थायी रूप से हटा देगा। इसके बाद सभी सम्बंधित कर्मी उस तारीख के लिए पुनः 'उपलब्ध' सूची में "
+                    "⚠️ यह विकल्प चयनित दिनांक की चयनित थाने की **समस्त ड्यूटी (मैनुअल + ऑटो + विशेष + अवकाश)** "
+                    "स्थायी रूप से हटा देगा। इसके बाद सभी सम्बंधित कर्मी उस दिनांक के लिए पुनः 'उपलब्ध' सूची में "
                     "आ जायेंगे और सम्बंधित थाना दुबारा सही ड्यूटी लगा सकेगा।"
                 )
                 del_c1, del_c2 = st.columns(2)
                 with del_c1:
-                    del_target_date = st.date_input("🗑️ डिलीट हेतु तारीख चुनें", date.today(), key="hq_del_date_v1")
+                    del_target_date = st.date_input("🗑️ डिलीट हेतु दिनांक चुनें", date.today(), key="hq_del_date_v1")
                 with del_c2:
                     del_target_thana = st.selectbox(
                         "🗑️ डिलीट हेतु थाना चुनें",
@@ -1261,7 +1246,122 @@ else:
                                         st.error(f"डिलीट त्रुटि: {e_del_emp}")
                                         if conn_del_emp.is_connected():
                                             conn_del_emp.close()
+            with st.expander("🗑️ किसी थाने के विशेष पद (डेजिग्नेशन) के कर्मियों का डेटा डिलीट करें (आपातकालीन)", expanded=False):
+                st.warning(
+                    "⚠️ यह विकल्प चयनित थाने के चयनित **पद (डेजिग्नेशन)** के समस्त कर्मियों (एवं उनकी सभी पुरानी "
+                    "ड्यूटी/अवकाश रिकॉर्ड) को ही स्थायी रूप से हटाएगा — बाकी पदों के कर्मी सुरक्षित रहेंगे। "
+                    "इसका प्रयोग तब करें जब सिर्फ किसी एक पद (जैसे होमगार्ड) का डेटा दोबारा अपलोड करना हो।"
+                )
+                del_rank_thana = st.selectbox(
+                    "🗑️ थाना चुनें", ["-- थाना चयन करें --"] + THANA_LIST, key="hq_del_rank_thana_v1"
+                )
 
+                del_rank_designation_options = ["-- पद चयन करें --"]
+                if del_rank_thana != "-- थाना चयन करें --":
+                    conn_del_rank_opts = get_db_connection()
+                    if conn_del_rank_opts is not None:
+                        try:
+                            cursor_del_rank_opts = conn_del_rank_opts.cursor()
+                            cursor_del_rank_opts.execute("SET NAMES utf8mb4;")
+                            cursor_del_rank_opts.execute(
+                                "SELECT DISTINCT designation FROM employees WHERE Thana = %s ORDER BY designation ASC",
+                                [del_rank_thana]
+                            )
+                            db_present_designations = [row[0] for row in cursor_del_rank_opts.fetchall()]
+                            cursor_del_rank_opts.close()
+                            conn_del_rank_opts.close()
+
+                            # ✅ FIX: DESIGNATION_LIST यहाँ scope में उपलब्ध नहीं थी, इसलिए
+                            # पूरी मान्य पद-सूची सीधे यहीं परिभाषित कर दी गई है।
+                            FULL_DESIGNATION_LIST_FOR_DELETE = [
+                                "निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                                "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी",
+                                "आरक्षी", "महिला आरक्षी", "महिला मुख्य आरक्षी",
+                                "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल", "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
+                                "पी0आर0डी0", "होमगार्ड", "अन्य", "चौकीदार"
+                            ]
+                            merged_designations = sorted(set(FULL_DESIGNATION_LIST_FOR_DELETE) | set(db_present_designations))
+                            del_rank_designation_options += merged_designations
+                        except Exception as e_del_rank_opts:
+                            st.error(f"पद सूची लोड त्रुटि: {e_del_rank_opts}")
+                            if conn_del_rank_opts.is_connected():
+                                conn_del_rank_opts.close()
+
+                del_rank_designation = st.selectbox(
+                    "🗑️ पद (डेजिग्नेशन) चुनें", del_rank_designation_options, key="hq_del_rank_designation_v1"
+                )
+
+                if del_rank_thana != "-- थाना चयन करें --" and del_rank_designation != "-- पद चयन करें --":
+                    conn_del_rank_prev = get_db_connection()
+                    del_rank_count = 0
+                    if conn_del_rank_prev is not None:
+                        try:
+                            cursor_del_rank_prev = conn_del_rank_prev.cursor()
+                            cursor_del_rank_prev.execute(
+                                "SELECT COUNT(*) FROM employees WHERE Thana = %s AND designation = %s",
+                                [del_rank_thana, del_rank_designation]
+                            )
+                            del_rank_count = cursor_del_rank_prev.fetchone()[0]
+                            cursor_del_rank_prev.close()
+                            conn_del_rank_prev.close()
+                        except Exception as e_del_rank_prev:
+                            st.error(f"प्रीव्यू त्रुटि: {e_del_rank_prev}")
+                            if conn_del_rank_prev.is_connected():
+                                conn_del_rank_prev.close()
+
+                    if del_rank_count == 0:
+                        st.info(f"ℹ️ {del_rank_thana} में पद '{del_rank_designation}' का कोई कर्मी पंजीकृत नहीं मिला।")
+                    else:
+                        st.error(
+                            f"🔴 {del_rank_thana} में पद **{del_rank_designation}** के कुल **{del_rank_count}** कर्मी मिले, "
+                            f"जो डिलीट होंगे (उनकी समस्त ड्यूटी सहित)।"
+                        )
+                        confirm_del_rank = st.checkbox(
+                            f"✅ मैं पुष्टि करता/करती हूँ कि {del_rank_thana} के पद '{del_rank_designation}' के समस्त "
+                            f"{del_rank_count} कर्मी व उनका डेटा हटाना है।",
+                            key="hq_del_rank_confirm_v1"
+                        )
+                        if confirm_del_rank:
+                            if st.button(
+                                f"🗑️ हाँ, {del_rank_thana} के पद '{del_rank_designation}' के समस्त कर्मी स्थायी रूप से डिलीट करें",
+                                type="primary", use_container_width=True, key="hq_del_rank_btn_v1"
+                            ):
+                                conn_del_rank = get_db_connection()
+                                if conn_del_rank is not None:
+                                    try:
+                                        cursor_del_rank = conn_del_rank.cursor()
+                                        cursor_del_rank.execute("SET NAMES utf8mb4;")
+                                        # ✅ पहले उस थाने-पद के समस्त कर्मियों के PNO निकालें, फिर उनकी
+                                        # duty_allocations हटाएं (Foreign Key की वजह से पहले यह जरूरी है)
+                                        cursor_del_rank.execute(
+                                            "SELECT pno_number FROM employees WHERE Thana = %s AND designation = %s",
+                                            [del_rank_thana, del_rank_designation]
+                                        )
+                                        del_rank_pnos = [row[0] for row in cursor_del_rank.fetchall()]
+                                        if del_rank_pnos:
+                                            format_strings = ','.join(['%s'] * len(del_rank_pnos))
+                                            cursor_del_rank.execute(
+                                                f"DELETE FROM duty_allocations WHERE thana = %s AND pno_number IN ({format_strings})",
+                                                [del_rank_thana] + del_rank_pnos
+                                            )
+                                        cursor_del_rank.execute(
+                                            "DELETE FROM employees WHERE Thana = %s AND designation = %s",
+                                            [del_rank_thana, del_rank_designation]
+                                        )
+                                        deleted_rank_rows = cursor_del_rank.rowcount
+                                        conn_del_rank.commit()
+                                        cursor_del_rank.close()
+                                        conn_del_rank.close()
+                                        st.success(
+                                            f"🎉 {del_rank_thana} के पद '{del_rank_designation}' के समस्त {deleted_rank_rows} "
+                                            f"कर्मी व उनका ड्यूटी डेटा सफलतापूर्वक डिलीट हो गया। बाकी पदों के कर्मी सुरक्षित हैं।"
+                                        )
+                                        time.sleep(1.5)
+                                        st.rerun()
+                                    except Exception as e_del_rank:
+                                        st.error(f"डिलीट त्रुटि: {e_del_rank}")
+                                        if conn_del_rank.is_connected():
+                                            conn_del_rank.close()
             st.markdown("---")
             sc1, sc2, sc3 = st.columns(3)
             with sc1:
@@ -1551,7 +1651,7 @@ else:
 
             if st.button("🔍 रेंज रिपोर्ट निकालें", type="primary", use_container_width=True, key="hq_range_search_btn_v6"):
                 if range_from_date > range_to_date:
-                    st.error("❌ 'From' तारीख 'To' तारीख से बाद की नहीं हो सकती!")
+                    st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
                 else:
                     conn_range = get_db_connection()
                     if conn_range is not None:
@@ -1661,223 +1761,77 @@ else:
                     if conn_hq_special_view.is_connected():
                         conn_hq_special_view.close()
 
-        # --- HQ Tab 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थान अनुरोध प्रबन्धन ---
+       # --- HQ Tab 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थान अनुरोध प्रबन्धन ---
         elif hq_selected_nav == "tab5":
-            st.markdown("### 🔔 ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध प्रबन्धन")
-            st.caption("थाना स्तर से आई अनुरोधों को यहाँ से स्वीकृत या अस्वीकृत करें। स्वीकृति होते ही सम्बंधित कर्मी तुरंत उस ड्यूटी से हटकर रिजर्व/उपलब्ध सूची में आ जाएगा।")
+            st.markdown("### 📜 ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध इतिहास")
+            st.caption(
+                "ℹ️ अब सभी अनुरोधों की स्वीकृति/अस्वीकृति सम्बंधित थाना स्तर से ही होती है। "
+                "यहाँ से आप सिर्फ तिथि रेंज के अनुसार अनुरोधों का इतिहास देख व डाउनलोड कर सकते हैं।"
+            )
 
-            sub_tab_pending, sub_tab_history = st.tabs(["⏳ लंबित अनुरोध", "📜 अनुरोध इतिहास (डेट रेंज खोज)"])
+            hc1, hc2, hc3 = st.columns(3)
+            with hc1:
+                hist_from = st.date_input("तिथि (From)", date.today(), key="dm_hist_from_v1")
+            with hc2:
+                hist_to = st.date_input("तिथि (To)", date.today(), key="dm_hist_to_v1")
+            with hc3:
+                hist_thana = st.selectbox("थाना फ़िल्टर", ["जनपद के सभी थाने"] + THANA_LIST, key="dm_hist_thana_v1")
 
-            # ---- लंबित अनुरोध ----
-            with sub_tab_pending:
-                conn_pend = get_db_connection()
-                if conn_pend is not None:
-                    try:
-                        cursor_pend = conn_pend.cursor()
-                        cursor_pend.execute("SET NAMES utf8mb4;")
-                        df_pending_req = pd.read_sql("""
-                            SELECT id, requested_at, duty_date, pno_number, emp_name, rank_name, thana,
-                                   duty_source, request_type, old_duty_details, new_duty_details,
-                                   replacement_pno, replacement_name, reason
-                            FROM duty_modification_requests
-                            WHERE status = 'लंबित'
-                            ORDER BY requested_at ASC
-                        """, conn_pend)
-                        conn_pend.close()
+            hist_status = st.selectbox("स्थिति फ़िल्टर", ["सभी", "लंबित", "स्वीकृत", "अस्वीकृत"], key="dm_hist_status_v1")
 
-                        if df_pending_req.empty:
-                            st.info("✅ फ़िलहाल कोई लंबित अनुरोध नहीं है।")
-                        else:
-                            st.warning(f"⚠️ कुल {len(df_pending_req)} अनुरोध समीक्षा हेतु लंबित हैं।")
-                            for _, req in df_pending_req.iterrows():
-                                duty_src_label = "✋ मैनुअल ड्यूटी" if req['duty_source'] == 'manual' else "🤖 ऑटो ड्यूटी"
-                                exp_title = (
-                                    f"📌 [{req['thana']}] {req['emp_name']} (PNO: {req['pno_number']}) — "
-                                    f"{req['request_type']} — दिनांक: {req['duty_date'].strftime('%d-%m-%Y')}"
+            if st.button("🔍 इतिहास खोजें", type="primary", use_container_width=True, key="dm_hist_search_v1"):
+                if hist_from > hist_to:
+                    st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
+                else:
+                    conn_hist = get_db_connection()
+                    if conn_hist is not None:
+                        try:
+                            q_hist = """
+                                SELECT requested_at AS 'भेजा गया समय', duty_date AS 'ड्यूटी तिथि', thana AS 'थाना',
+                                       pno_number AS 'PNO', emp_name AS 'कर्मी', rank_name AS 'पदनाम',
+                                       duty_source AS 'ड्यूटी स्रोत', request_type AS 'अनुरोध प्रकार',
+                                       old_duty_details AS 'पूर्व ड्यूटी', new_duty_details AS 'नई ड्यूटी',
+                                       replacement_name AS 'प्रतिस्थापन कर्मी', reason AS 'कारण',
+                                       status AS 'स्थिति', reviewed_at AS 'समीक्षा समय',
+                                       reviewed_by AS 'समीक्षक', admin_remark AS 'टिप्पणी'
+                                FROM duty_modification_requests
+                                WHERE duty_date BETWEEN %s AND %s
+                            """
+                            hist_params = [hist_from, hist_to]
+                            if hist_thana != "जनपद के सभी थाने":
+                                q_hist += " AND thana = %s"
+                                hist_params.append(hist_thana)
+                            if hist_status != "सभी":
+                                q_hist += " AND status = %s"
+                                hist_params.append(hist_status)
+                            q_hist += " ORDER BY requested_at DESC"
+
+                            df_hist = pd.read_sql(q_hist, conn_hist, params=hist_params)
+                            conn_hist.close()
+
+                            if df_hist.empty:
+                                st.info("💡 चयनित फ़िल्टर के अनुसार कोई अनुरोध रिकॉर्ड नहीं मिला।")
+                            else:
+                                st.success(f"✅ कुल {len(df_hist)} अनुरोध रिकॉर्ड मिले।")
+                                st.dataframe(df_hist, use_container_width=True, hide_index=True)
+
+                                import io
+                                hist_excel_buffer = io.BytesIO()
+                                with pd.ExcelWriter(hist_excel_buffer, engine='openpyxl') as writer:
+                                    df_hist.to_excel(writer, index=False, sheet_name='संशोधन अनुरोध इतिहास')
+                                hist_excel_buffer.seek(0)
+
+                                st.download_button(
+                                    label="⬇️ Excel में डाउनलोड करें",
+                                    data=hist_excel_buffer,
+                                    file_name=f"duty_modification_history_{hist_from.strftime('%Y%m%d')}_to_{hist_to.strftime('%Y%m%d')}.xlsx",
+                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    use_container_width=True,
+                                    key="dm_hist_download_btn_v1"
                                 )
-                                with st.expander(exp_title):
-                                    rc1, rc2 = st.columns(2)
-                                    with rc1:
-                                        st.markdown(f"**कर्मी का नाम:** {req['emp_name']}")
-                                        st.markdown(f"**पदनाम:** {req['rank_name']}")
-                                        st.markdown(f"**PNO:** {req['pno_number']}")
-                                        st.markdown(f"**थाना:** {req['thana']}")
-                                        st.markdown(f"**ड्यूटी स्रोत:** {duty_src_label}")
-                                        st.markdown(f"**ड्यूटी तिथि:** {req['duty_date'].strftime('%d-%m-%Y')}")
-                                    with rc2:
-                                        st.markdown(f"**अनुरोध प्रकार:** {req['request_type']}")
-                                        st.markdown(f"**वर्तमान ड्यूटी विवरण:** {req['old_duty_details']}")
-                                        if req['request_type'] == "संशोधन":
-                                            st.markdown(f"**प्रस्तावित नई ड्यूटी:** {req['new_duty_details']}")
-                                        elif req['request_type'] == "प्रतिस्थापन":
-                                            st.markdown(f"**प्रतिस्थापन कर्मी:** {req['replacement_name']} (PNO: {req['replacement_pno']})")
-                                        st.markdown(f"**अनुरोध भेजा गया समय:** {req['requested_at']}")
-
-                                    st.markdown(f"**📝 कारण:** {req['reason']}")
-                                    admin_remark_val = st.text_input(
-                                        "मुख्यालय टिप्पणी (वैकल्पिक)", key=f"dm_remark_{req['id']}"
-                                    )
-
-                                    bcol_ap, bcol_rj = st.columns(2)
-                                    with bcol_ap:
-                                        approve_btn = st.button(
-                                            "✅ स्वीकृत करें", key=f"dm_approve_{req['id']}",
-                                            use_container_width=True, type="primary"
-                                        )
-                                    with bcol_rj:
-                                        reject_btn = st.button(
-                                            "❌ अस्वीकृत करें", key=f"dm_reject_{req['id']}",
-                                            use_container_width=True
-                                        )
-
-                                    if approve_btn:
-                                        conn_act = get_db_connection()
-                                        if conn_act is not None:
-                                            try:
-                                                cursor_act = conn_act.cursor()
-                                                cursor_act.execute("SET NAMES utf8mb4;")
-
-                                                if req['request_type'] == "निरस्तीकरण":
-                                                    cursor_act.execute(
-                                                        "DELETE FROM duty_allocations WHERE duty_date = %s AND thana = %s AND (pno_number = %s OR pno_number = %s)",
-                                                        [req['duty_date'], req['thana'], req['pno_number'], req['pno_number'] + '.0']
-                                                    )
-                                                elif req['request_type'] == "संशोधन":
-                                                    cursor_act.execute(
-                                                        "UPDATE duty_allocations SET duty_details = %s WHERE duty_date = %s AND thana = %s AND (pno_number = %s OR pno_number = %s)",
-                                                        [req['new_duty_details'], req['duty_date'], req['thana'], req['pno_number'], req['pno_number'] + '.0']
-                                                    )
-                                                elif req['request_type'] == "प्रतिस्थापन":
-                                                    # मूल कर्मी को ड्यूटी से हटाकर रिजर्व/उपलब्ध सूची में भेजें
-                                                    cursor_act.execute(
-                                                        "DELETE FROM duty_allocations WHERE duty_date = %s AND thana = %s AND (pno_number = %s OR pno_number = %s)",
-                                                        [req['duty_date'], req['thana'], req['pno_number'], req['pno_number'] + '.0']
-                                                    )
-                                                    rep_pno_clean = norm_pno(req['replacement_pno'])
-                                                    cursor_act.execute(
-                                                        "SELECT designation, emp_name FROM employees WHERE pno_number = %s",
-                                                        [rep_pno_clean]
-                                                    )
-                                                    rep_row = cursor_act.fetchone()
-                                                    rep_desig = rep_row[0] if rep_row else req['rank_name']
-                                                    rep_name = rep_row[1] if rep_row else req['replacement_name']
-                                                    cursor_act.execute("""
-                                                        INSERT INTO duty_allocations (duty_date, pno_number, emp_name, rank_name, thana, duty_details)
-                                                        VALUES (%s, %s, %s, %s, %s, %s)
-                                                        ON DUPLICATE KEY UPDATE duty_details=%s, thana=%s, emp_name=%s, rank_name=%s
-                                                    """, [
-                                                        req['duty_date'], rep_pno_clean, rep_name,
-                                                        rep_desig, req['thana'], req['old_duty_details'],
-                                                        req['old_duty_details'], req['thana'], rep_name, rep_desig
-                                                    ])
-
-                                                cursor_act.execute("""
-                                                    UPDATE duty_modification_requests
-                                                    SET status = 'स्वीकृत', reviewed_at = NOW(), reviewed_by = %s, admin_remark = %s
-                                                    WHERE id = %s
-                                                """, ["hq_master", admin_remark_val, int(req['id'])])
-
-                                                conn_act.commit()
-                                                cursor_act.close()
-                                                conn_act.close()
-                                                st.success(f"✅ अनुरोध स्वीकृत — {req['emp_name']} अब सम्बंधित ड्यूटी से मुक्त होकर उपलब्ध/रिजर्व सूची में है।")
-                                                time.sleep(1.2)
-                                                st.rerun()
-                                            except Exception as e_act:
-                                                st.error(f"स्वीकृति प्रक्रिया में त्रुटि: {e_act}")
-                                                if conn_act.is_connected(): conn_act.close()
-
-                                    if reject_btn:
-                                        conn_rej = get_db_connection()
-                                        if conn_rej is not None:
-                                            try:
-                                                cursor_rej = conn_rej.cursor()
-                                                cursor_rej.execute("SET NAMES utf8mb4;")
-                                                cursor_rej.execute("""
-                                                    UPDATE duty_modification_requests
-                                                    SET status = 'अस्वीकृत', reviewed_at = NOW(), reviewed_by = %s, admin_remark = %s
-                                                    WHERE id = %s
-                                                """, ["hq_master", admin_remark_val, int(req['id'])])
-                                                conn_rej.commit()
-                                                cursor_rej.close()
-                                                conn_rej.close()
-                                                st.info("❌ अनुरोध अस्वीकृत कर दिया गया।")
-                                                time.sleep(1)
-                                                st.rerun()
-                                            except Exception as e_rej:
-                                                st.error(f"अस्वीकृति प्रक्रिया में त्रुटि: {e_rej}")
-                                                if conn_rej.is_connected(): conn_rej.close()
-                    except Exception as e_pend:
-                        st.error(f"लंबित अनुरोध लोड त्रुटि: {e_pend}")
-                        if conn_pend.is_connected(): conn_pend.close()
-
-            # ---- अनुरोध इतिहास (डेट रेंज) ----
-            with sub_tab_history:
-                st.markdown("#### 📜 ड्यूटी संशोधन अनुरोध इतिहास — तिथि रेंज खोज")
-                hc1, hc2, hc3 = st.columns(3)
-                with hc1:
-                    hist_from = st.date_input("तिथि (From)", date.today(), key="dm_hist_from_v1")
-                with hc2:
-                    hist_to = st.date_input("तिथि (To)", date.today(), key="dm_hist_to_v1")
-                with hc3:
-                    hist_thana = st.selectbox("थाना फ़िल्टर", ["जनपद के सभी थाने"] + THANA_LIST, key="dm_hist_thana_v1")
-
-                hist_status = st.selectbox("स्थिति फ़िल्टर", ["सभी", "लंबित", "स्वीकृत", "अस्वीकृत"], key="dm_hist_status_v1")
-
-                if st.button("🔍 इतिहास खोजें", type="primary", use_container_width=True, key="dm_hist_search_v1"):
-                    if hist_from > hist_to:
-                        st.error("❌ 'From' तारीख 'To' तारीख से बाद की नहीं हो सकती!")
-                    else:
-                        conn_hist = get_db_connection()
-                        if conn_hist is not None:
-                            try:
-                                q_hist = """
-                                    SELECT requested_at AS 'भेजा गया समय', duty_date AS 'ड्यूटी तिथि', thana AS 'थाना',
-                                           pno_number AS 'PNO', emp_name AS 'कर्मी', rank_name AS 'पदनाम',
-                                           duty_source AS 'ड्यूटी स्रोत', request_type AS 'अनुरोध प्रकार',
-                                           old_duty_details AS 'पूर्व ड्यूटी', new_duty_details AS 'नई ड्यूटी',
-                                           replacement_name AS 'प्रतिस्थापन कर्मी', reason AS 'कारण',
-                                           status AS 'स्थिति', reviewed_at AS 'समीक्षा समय',
-                                           reviewed_by AS 'समीक्षक', admin_remark AS 'मुख्यालय टिप्पणी'
-                                    FROM duty_modification_requests
-                                    WHERE duty_date BETWEEN %s AND %s
-                                """
-                                hist_params = [hist_from, hist_to]
-                                if hist_thana != "जनपद के सभी थाने":
-                                    q_hist += " AND thana = %s"
-                                    hist_params.append(hist_thana)
-                                if hist_status != "सभी":
-                                    q_hist += " AND status = %s"
-                                    hist_params.append(hist_status)
-                                q_hist += " ORDER BY requested_at DESC"
-
-                                df_hist = pd.read_sql(q_hist, conn_hist, params=hist_params)
-                                conn_hist.close()
-
-                                if df_hist.empty:
-                                    st.info("💡 चयनित फ़िल्टर के अनुसार कोई अनुरोध रिकॉर्ड नहीं मिला।")
-                                else:
-                                    st.success(f"✅ कुल {len(df_hist)} अनुरोध रिकॉर्ड मिले।")
-                                    st.dataframe(df_hist, use_container_width=True, hide_index=True)
-
-                                    import io
-                                    hist_excel_buffer = io.BytesIO()
-                                    with pd.ExcelWriter(hist_excel_buffer, engine='openpyxl') as writer:
-                                        df_hist.to_excel(writer, index=False, sheet_name='संशोधन अनुरोध इतिहास')
-                                    hist_excel_buffer.seek(0)
-
-                                    st.download_button(
-                                        label="⬇️ Excel में डाउनलोड करें",
-                                        data=hist_excel_buffer,
-                                        file_name=f"duty_modification_history_{hist_from.strftime('%Y%m%d')}_to_{hist_to.strftime('%Y%m%d')}.xlsx",
-                                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        use_container_width=True,
-                                        key="dm_hist_download_btn_v1"
-                                    )
-                            except Exception as e_hist:
-                                st.error(f"इतिहास खोज त्रुटि: {e_hist}")
-                                if conn_hist.is_connected(): conn_hist.close()
-
+                        except Exception as e_hist:
+                            st.error(f"इतिहास खोज त्रुटि: {e_hist}")
+                            if conn_hist.is_connected(): conn_hist.close()
     # =========================================================================
     # THANA USER VIEW
     # =========================================================================
@@ -2111,8 +2065,8 @@ else:
                                 p_name = sa['names'][p_idx]
                                 p_desig = sa['designations'][p_idx]
                                 total_hours = sum(len(v) * 3 for v in person_day_shifts[p_idx].values())
-                                # ✅ FIX: एक कर्मी की सभी तारीखों की शिफ्ट एक ही रो में मिलाकर दिखाएँ
-                                # (पहले हर तारीख की अलग-अलग रो बनती थी, जिससे एक ही कर्मी 2 बार दिखता था)
+                                # ✅ FIX: एक कर्मी की सभी दिनांकों की शिफ्ट एक ही रो में मिलाकर दिखाएँ
+                                # (पहले हर दिनांक की अलग-अलग रो बनती थी, जिससे एक ही कर्मी 2 बार दिखता था)
                                 sorted_dates = sorted(person_day_shifts[p_idx].keys())
                                 date_labels = " व ".join(d.strftime('%d-%m-%Y') for d in sorted_dates)
                                 timing_parts = []
@@ -2219,7 +2173,7 @@ else:
                 elif is_prd_duty:
                     st.info("📌 पी0आर0डी0 ड्यूटी हेतु केवल थाने में उपलब्ध पी0आर0डी0 कर्मी दिखाए जा रहे हैं। कृपया समय-सीमा दर्ज करें।")
                 elif is_dual_datetime_duty:
-                    st.info("📌 कृपया बताएं कि यह ड्यूटी किस तारीख को कितने बजे से शुरू होकर किस तारीख को कितने बजे तक रहेगी।")
+                    st.info("📌 कृपया बताएं कि यह ड्यूटी किस दिनांक को कितने बजे से शुरू होकर किस दिनांक को कितने बजे तक रहेगी।")
                 sp_dt1, sp_dt2 = st.columns(2)
                 with sp_dt1:
                     special_start_date = st.date_input("प्रारम्भ तिथि", date.today(), key="special_start_date")
@@ -2386,7 +2340,7 @@ else:
                            # ✅ FIX: Excel/ऑटो-ड्यूटी वाला duty_details फॉर्मेट
                             # is_duty_conflicting_with_existing (ओवरलैप जाँच) से सही मैच
                             # नहीं हो पा रहा था, जिससे व्यस्त कर्मी भी "उपलब्ध" दिख रहा था।
-                            # अब सिर्फ तारीख-मैच + समय न बीतने के आधार पर ही व्यस्त मानेंगे।
+                            # अब सिर्फ दिनांक-मैच + समय न बीतने के आधार पर ही व्यस्त मानेंगे।
                             existing_date_only_sp = existing_duty_date.date() if isinstance(existing_duty_date, datetime) else existing_duty_date
                             if existing_date_only_sp == special_date:
                                 busy_pnos_special.add(pno_k_special)
@@ -2426,7 +2380,7 @@ else:
                         👮 कुल पंजीकृत कर्मी: <span>{total_employees_special}</span> &nbsp;|&nbsp;
                         ✅ उपलब्ध: <span>{available_count_special}</span> &nbsp;|&nbsp;
                         🔴 पहले से व्यस्त: <span>{busy_count_special}</span>
-                        &nbsp; (तारीख: {special_date.strftime('%d-%m-%Y')})
+                        &nbsp; (दिनांक: {special_date.strftime('%d-%m-%Y')})
                     </div>
                 """, unsafe_allow_html=True)
 
@@ -2642,11 +2596,11 @@ else:
         elif thana_selected_nav == "tab1":
             st.markdown(f"#### 📝 {assigned_thana} - दैनिक ड्यूटी मैनुअल प्रविष्टि")
  
-            st.markdown("### 🎯 ड्यूटी तारीख एवं कैटेगरी चुनें")
+            st.markdown("### 🎯 ड्यूटी दिनांक एवं कैटेगरी चुनें")
             fd_col1, fd_col2 = st.columns(2)
             with fd_col1:
                 form_date = st.date_input(
-                    "📅 ड्यूटी की तारीख",
+                    "📅 ड्यूटी की दिनांक",
                     date.today(),
                     min_value=date.today(),
                     key="th_f_date_outer"
@@ -2837,7 +2791,7 @@ else:
                         👮 कुल पंजीकृत कर्मी: <span>{total_employees}</span> &nbsp;|&nbsp;
                         ✅ ड्यूटी हेतु उपलब्ध: <span>{available_count}</span> &nbsp;|&nbsp;
                         🔴 पहले से व्यस्त / अवकाश पर: <span>{busy_count}</span>
-                        &nbsp; (तारीख: {form_date.strftime('%d-%m-%Y')})
+                        &nbsp; (दिनांक: {form_date.strftime('%d-%m-%Y')})
                     </div>
                 """, unsafe_allow_html=True)
  
@@ -2875,7 +2829,7 @@ else:
                         st.info(
                             f"📅 चयनित अवकाश अवधि: **{leave_start.strftime('%d-%m-%Y')} {leave_start_time.strftime('%H:%M')}** से "
                             f"**{leave_end.strftime('%d-%m-%Y')} {leave_end_time.strftime('%H:%M')}** तक "
-                            f"(बदलने के लिए ऊपर 'ड्यूटी की तारीख' सेक्शन देखें)"
+                            f"(बदलने के लिए ऊपर 'ड्यूटी की दिनांक' सेक्शन देखें)"
                         )
 
                     # ✅ FIX: multiselect अब हर ड्यूटी टाइप में दिखेगा (पहले सिर्फ 'अवकाश' चुनने पर दिखता था)
@@ -2902,18 +2856,18 @@ else:
  
                     if form_duty_main in ["सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी"]:
                         st.markdown("#### ⏰ ड्यूटी अवधि (6-12 घंटे)")
-                        # ✅ नई सुविधा: प्रारम्भ/समाप्ति के साथ अब तारीख भी चुनें — ताकि रात की
+                        # ✅ नई सुविधा: प्रारम्भ/समाप्ति के साथ अब दिनांक भी चुनें — ताकि रात की
                         # शिफ्ट जैसी ड्यूटी अगले दिन तक फैल सके, न कि सिर्फ आज तक सीमित रहे।
                         dtc1, dtc2 = st.columns(2)
                         with dtc1:
-                            duty_start_date = st.date_input("प्रारम्भ तारीख", value=form_date, min_value=date.today(), key="th_duty_start_date")
+                            duty_start_date = st.date_input("प्रारम्भ दिनांक", value=form_date, min_value=date.today(), key="th_duty_start_date")
                             duty_hours_start = st.time_input("प्रारम्भ समय", value=dt_module.time(9, 0), key="th_duty_start")
                         with dtc2:
-                            duty_end_date = st.date_input("समाप्ति तारीख", value=form_date, min_value=duty_start_date, key="th_duty_end_date")
+                            duty_end_date = st.date_input("समाप्ति दिनांक", value=form_date, min_value=duty_start_date, key="th_duty_end_date")
                             duty_hours_end = st.time_input("समाप्ति समय", value=dt_module.time(17, 0), key="th_duty_end")
                         duty_start_dt_full = datetime.combine(duty_start_date, duty_hours_start)
                         duty_end_dt_full = datetime.combine(duty_end_date, duty_hours_end)
-                        # ✅ नई सुविधा: यदि प्रारम्भ तारीख आज की है, तो प्रारम्भ समय वर्तमान (लाइव)
+                        # ✅ नई सुविधा: यदि प्रारम्भ दिनांक आज की है, तो प्रारम्भ समय वर्तमान (लाइव)
                         # समय से पहले का नहीं होना चाहिए — तुरंत चेतावनी दिखाएँ।
                         if duty_start_date == date.today() and duty_start_dt_full < datetime.now():
                             st.error(
@@ -2927,17 +2881,17 @@ else:
                         )
                     elif form_duty_main == "संतरी ड्यूटी":
                         st.markdown("#### ⏰ ड्यूटी अवधि (3-6 घंटे)")
-                        # ✅ नई सुविधा: प्रारम्भ/समाप्ति के साथ अब तारीख भी चुनें
+                        # ✅ नई सुविधा: प्रारम्भ/समाप्ति के साथ अब दिनांक भी चुनें
                         stc1, stc2 = st.columns(2)
                         with stc1:
-                            sentry_start_date = st.date_input("प्रारम्भ तारीख", value=form_date, min_value=date.today(), key="th_sentry_start_date")
+                            sentry_start_date = st.date_input("प्रारम्भ दिनांक", value=form_date, min_value=date.today(), key="th_sentry_start_date")
                             sentry_hours_start = st.time_input("प्रारम्भ समय", value=dt_module.time(6, 0), key="th_sentry_start")
                         with stc2:
-                            sentry_end_date = st.date_input("समाप्ति तारीख", value=form_date, min_value=sentry_start_date, key="th_sentry_end_date")
+                            sentry_end_date = st.date_input("समाप्ति दिनांक", value=form_date, min_value=sentry_start_date, key="th_sentry_end_date")
                             sentry_hours_end = st.time_input("समाप्ति समय", value=dt_module.time(12, 0), key="th_sentry_end")
                         sentry_start_dt_full = datetime.combine(sentry_start_date, sentry_hours_start)
                         sentry_end_dt_full = datetime.combine(sentry_end_date, sentry_hours_end)
-                        # ✅ नई सुविधा: यदि प्रारम्भ तारीख आज की है, तो प्रारम्भ समय वर्तमान (लाइव)
+                        # ✅ नई सुविधा: यदि प्रारम्भ दिनांक आज की है, तो प्रारम्भ समय वर्तमान (लाइव)
                         # समय से पहले का नहीं होना चाहिए — तुरंत चेतावनी दिखाएँ।
                         if sentry_start_date == date.today() and sentry_start_dt_full < datetime.now():
                             st.error(
@@ -2978,7 +2932,7 @@ else:
                                 st.error("❌ अवकाश हेतु एक बार में केवल 1 ही कर्मी चुना जा सकता है।")
                                 validation_passed = False
                             if form_duty_main in ["सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी"]:
-                                # ✅ FIX: अब घण्टे-गणना पूरी तारीख+समय (duty_start_dt_full/duty_end_dt_full)
+                                # ✅ FIX: अब घण्टे-गणना पूरी दिनांक+समय (duty_start_dt_full/duty_end_dt_full)
                                 # के आधार पर होगी, ताकि अगले दिन तक फैली ड्यूटी की सही गणना हो
                                 duty_duration = (duty_end_dt_full - duty_start_dt_full).total_seconds() / 3600
                                 if duty_duration < 6 or duty_duration > 12:
@@ -2986,20 +2940,20 @@ else:
                                     validation_passed = False
                                 # ✅ नई सुविधा: बैकडेट/बैक-टाइम रोकना (फॉर्म सबमिट के समय भी जाँच)
                                 if duty_start_date < date.today():
-                                    st.error("❌ प्रारम्भ तारीख आज से पहले की नहीं हो सकती।")
+                                    st.error("❌ प्रारम्भ दिनांक आज से पहले की नहीं हो सकती।")
                                     validation_passed = False
                                 elif duty_start_date == date.today() and duty_start_dt_full < datetime.now():
                                     st.error(f"❌ प्रारम्भ समय वर्तमान समय ({datetime.now().strftime('%H:%M')}) से पहले का नहीं हो सकता।")
                                     validation_passed = False
                             elif form_duty_main == "संतरी ड्यूटी":
-                                # ✅ FIX: अब घण्टे-गणना पूरी तारीख+समय के आधार पर होगी
+                                # ✅ FIX: अब घण्टे-गणना पूरी दिनांक+समय के आधार पर होगी
                                 sentry_duration = (sentry_end_dt_full - sentry_start_dt_full).total_seconds() / 3600
                                 if sentry_duration < 3 or sentry_duration > 6:
                                     st.error(f"❌ संतरी ड्यूटी के लिए 3-6 घंटे होने चाहिए। आपने {sentry_duration:.1f} घंटे चुने।")
                                     validation_passed = False
                                 # ✅ नई सुविधा: बैकडेट/बैक-टाइम रोकना (फॉर्म सबमिट के समय भी जाँच)
                                 if sentry_start_date < date.today():
-                                    st.error("❌ प्रारम्भ तारीख आज से पहले की नहीं हो सकती।")
+                                    st.error("❌ प्रारम्भ दिनांक आज से पहले की नहीं हो सकती।")
                                     validation_passed = False
                                 elif sentry_start_date == date.today() and sentry_start_dt_full < datetime.now():
                                     st.error(f"❌ प्रारम्भ समय वर्तमान समय ({datetime.now().strftime('%H:%M')}) से पहले का नहीं हो सकता।")
@@ -3208,8 +3162,8 @@ else:
                 <div style='background:#e8f4f8; padding:10px; border-radius:6px; color:#000;'>
                 <b>📋 Excel Format (कुल 10 कॉलम, सभी अनिवार्य):</b><br>
                 Col 1: क्रम_सं | Col 2: ड्यूटी_प्रकार | Col 3: ड्यूटी_प्वाइंट | Col 4: ड्यूटी_विवरण<br>
-                Col 5: पदनाम | Col 6: कर्मी_संख्या | Col 7: तारीख_से (DD-MM-YYYY) | Col 8: समय_से (HH:MM)<br>
-                Col 9: तारीख_तक (DD-MM-YYYY) | Col 10: समय_तक (HH:MM)<br><br>
+                Col 5: पदनाम | Col 6: कर्मी_संख्या | Col 7: दिनांक_से (DD-MM-YYYY) | Col 8: समय_से (HH:MM)<br>
+                Col 9: दिनांक_तक (DD-MM-YYYY) | Col 10: समय_तक (HH:MM)<br><br>
                 ⭐ <b>होमगार्ड / पी0आर0डी0 हेतु विशेष नियम:</b> यदि Col 5 (पदनाम) में 'होमगार्ड' या
                 'पी0आर0डी0' लिखा है, तो Col 2 (ड्यूटी_प्रकार) में 'दिन' या 'रात्रि' शब्द अवश्य लिखें
                 (जैसे: 'होमगार्ड दिन ड्यूटी' या 'पी0आर0डी0 रात्रि ड्यूटी') — तभी उसी पारी में नामित
@@ -3228,7 +3182,7 @@ else:
                             df_excel_raw = df_excel_raw.iloc[:, :10].copy()
                             df_excel_raw.columns = [
                                 'क्रम_सं', 'ड्यूटी_प्रकार', 'ड्यूटी_प्वाइंट', 'ड्यूटी_विवरण',
-                                'पदनाम', 'कर्मी_संख्या', 'तारीख_से', 'समय_से', 'तारीख_तक', 'समय_तक'
+                                'पदनाम', 'कर्मी_संख्या', 'दिनांक_से', 'समय_से', 'दिनांक_तक', 'समय_तक'
                             ]
 
                             def _parse_excel_date_only(val):
@@ -3309,14 +3263,14 @@ else:
                                     except Exception:
                                         row_errors.append(f"क्रम संख्या {crm_label} पर 'कर्मी_संख्या' सही प्रारूप (संख्या) में नहीं है।")
 
-                                dt_start = _combine_excel_dt(ex_row['तारीख_से'], ex_row['समय_से'])
-                                dt_end = _combine_excel_dt(ex_row['तारीख_तक'], ex_row['समय_तक'])
+                                dt_start = _combine_excel_dt(ex_row['दिनांक_से'], ex_row['समय_से'])
+                                dt_end = _combine_excel_dt(ex_row['दिनांक_तक'], ex_row['समय_तक'])
                                 if dt_start is None:
-                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'तारीख_से'/'समय_से' खाली/गलत प्रारूप में है — कृपया तारीख DD-MM-YYYY व समय HH:MM प्रारूप में भरें।")
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'दिनांक_से'/'समय_से' खाली/गलत प्रारूप में है — कृपया दिनांक DD-MM-YYYY व समय HH:MM प्रारूप में भरें।")
                                 if dt_end is None:
-                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'तारीख_तक'/'समय_तक' खाली/गलत प्रारूप में है — कृपया तारीख DD-MM-YYYY व समय HH:MM प्रारूप में भरें।")
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'दिनांक_तक'/'समय_तक' खाली/गलत प्रारूप में है — कृपया दिनांक DD-MM-YYYY व समय HH:MM प्रारूप में भरें।")
                                 if dt_start is not None and dt_end is not None and dt_end <= dt_start:
-                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'तारीख_तक/समय_तक', 'तारीख_से/समय_से' के बाद का होना चाहिए।")
+                                    row_errors.append(f"क्रम संख्या {crm_label} पर 'दिनांक_तक/समय_तक', 'दिनांक_से/समय_से' के बाद का होना चाहिए।")
 
                             if row_errors:
                                 st.error("❌ Excel फाइल अपलोड नहीं हो सकी — कृपया निम्न त्रुटियाँ सुधारकर पुनः अपलोड करें:")
@@ -3353,8 +3307,8 @@ else:
                                             "count": int(ex_row['कर्मी_संख्या']),
                                             "duty_type": ex_duty_type_val,
                                             "desc": str(ex_row['ड्यूटी_विवरण']).strip(),
-                                            "start_dt": _combine_excel_dt(ex_row['तारीख_से'], ex_row['समय_से']),
-                                            "end_dt": _combine_excel_dt(ex_row['तारीख_तक'], ex_row['समय_तक'])
+                                            "start_dt": _combine_excel_dt(ex_row['दिनांक_से'], ex_row['समय_से']),
+                                            "end_dt": _combine_excel_dt(ex_row['दिनांक_तक'], ex_row['समय_तक'])
                                         })
                                         added_excel_rows += 1
                                     if skipped_excel_rows > 0:
@@ -4042,12 +3996,13 @@ else:
                     if conn_srch is not None:
                         try:
                             cursor_srch = conn_srch.cursor()
-                            cursor_srch.execute("SET NAMES utf8mb4;")
+                            search_pno_clean = norm_pno(search_pno_remove)
                             cursor_srch.execute(
-                                "SELECT pno_number, emp_name, designation, Thana, mobile_number FROM employees WHERE pno_number LIKE %s AND Thana = %s",
-                                [f"%{search_pno_remove}%", assigned_thana]
+                                "SELECT pno_number, emp_name, designation, Thana, mobile_number FROM employees WHERE (pno_number = %s OR pno_number = %s) AND Thana = %s",
+                                [search_pno_clean, search_pno_clean + '.0', assigned_thana]
                             )
                             found_emp = cursor_srch.fetchone()
+                            conn_srch.close()
                             conn_srch.close()
  
                             if found_emp:
@@ -4147,7 +4102,7 @@ else:
 
             if st.button("🔍 रेंज रिपोर्ट निकालें", type="primary", use_container_width=True, key="th_range_search_btn_v6"):
                 if th_range_from > th_range_to:
-                    st.error("❌ 'From' तारीख 'To' तारीख से बाद की नहीं हो सकती!")
+                    st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
                 else:
                     conn_th_range = get_db_connection()
                     if conn_th_range is not None:
@@ -4210,226 +4165,404 @@ else:
         elif thana_selected_nav == "tab5":
             st.markdown(f"#### ✏️ {assigned_thana} - ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध")
             st.info(
-                "ℹ️ आकस्मिक परिस्थिति में पूर्व-निर्धारित ड्यूटी में परिवर्तन हेतु यहाँ से मुख्यालय को अनुरोध भेजें। "
-                "मुख्यालय की स्वीकृति के उपरान्त ही सम्बंधित कर्मी उस ड्यूटी से मुक्त होकर रिजर्व/उपलब्ध सूची में आएगा।"
+                "ℹ️ आकस्मिक परिस्थिति में पूर्व-निर्धारित ड्यूटी में परिवर्तन हेतु यहाँ से अनुरोध बनाएँ। "
+                "अब इस अनुरोध को स्वयं थाना स्तर से ही 'लंबित अनुरोध' टैब में स्वीकृत/अस्वीकृत किया जा सकता है — "
+                "स्वीकृति होते ही सम्बंधित कर्मी तुरंत उस ड्यूटी से मुक्त होकर रिजर्व/उपलब्ध सूची में आ जाएगा।"
             )
 
-            dm_c1, dm_c2 = st.columns(2)
-            with dm_c1:
-                dm_target_date = st.date_input("📅 ड्यूटी की तारीख चुनें", date.today(), key="dm_target_date_v1")
-            with dm_c2:
-                dm_duty_source = st.selectbox(
-                    "ड्यूटी स्रोत चुनें",
-                    ["-- चयन करें --", "✋ मैनुअल ड्यूटी", "🤖 ऑटो ड्यूटी"],
-                    key="dm_duty_source_v1"
-                )
+            dm_tab_new, dm_tab_pending, dm_tab_history = st.tabs([
+                "📤 नया अनुरोध बनाएँ", "⏳ लंबित अनुरोध (स्वीकृत/अस्वीकृत करें)", "📜 अनुरोध इतिहास"
+            ])
 
-            if dm_duty_source != "-- चयन करें --":
-                conn_dm = get_db_connection()
-                if conn_dm is not None:
-                    try:
-                        cursor_dm = conn_dm.cursor()
-                        cursor_dm.execute("SET NAMES utf8mb4;")
-                        cursor_dm.execute(
-                            "SELECT LOWER(TRIM(point_name)) FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) = LOWER(TRIM(%s))",
-                            [assigned_thana]
-                        )
-                        thana_custom_pts_dm = set([r[0] for r in cursor_dm.fetchall()])
-                        cursor_dm.close()
+            # =========================================================================
+            # टैब 1: नया अनुरोध बनाएँ
+            # =========================================================================
+            with dm_tab_new:
+                dm_c1, dm_c2 = st.columns(2)
+                with dm_c1:
+                    dm_target_date = st.date_input("📅 ड्यूटी की दिनांक चुनें", date.today(), key="dm_target_date_v1")
+                with dm_c2:
+                    dm_duty_source = st.selectbox(
+                        "ड्यूटी स्रोत चुनें",
+                        ["-- चयन करें --", "✋ मैनुअल ड्यूटी", "🤖 ऑटो ड्यूटी"],
+                        key="dm_duty_source_v1"
+                    )
 
-                        q_dm_duties = """
-                            SELECT id, pno_number, emp_name, rank_name, duty_details, leave_from, leave_to
-                            FROM duty_allocations
-                            WHERE duty_date = %s AND thana = %s
-                            ORDER BY rank_name, emp_name
-                        """
-                        df_dm_duties = pd.read_sql(q_dm_duties, conn_dm, params=[dm_target_date, assigned_thana])
-                        conn_dm.close()
+                if dm_duty_source != "-- चयन करें --":
+                    conn_dm = get_db_connection()
+                    if conn_dm is not None:
+                        try:
+                            cursor_dm = conn_dm.cursor()
+                            cursor_dm.execute("SET NAMES utf8mb4;")
+                            cursor_dm.execute(
+                                "SELECT LOWER(TRIM(point_name)) FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) = LOWER(TRIM(%s))",
+                                [assigned_thana]
+                            )
+                            thana_custom_pts_dm = set([r[0] for r in cursor_dm.fetchall()])
+                            cursor_dm.close()
 
-                        if df_dm_duties.empty:
-                            st.warning(f"⚠️ दिनांक {dm_target_date.strftime('%d-%m-%Y')} को {assigned_thana} में कोई ड्यूटी दर्ज नहीं है।")
-                        else:
-                            manual_dm_rows = []
-                            auto_dm_rows = []
-                            for _, row in df_dm_duties.iterrows():
-                                d_str = str(row['duty_details']).strip().lower()
-                                if d_str in thana_custom_pts_dm or any(
-                                    kw in d_str for kw in ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
-                                ):
-                                    auto_dm_rows.append(row)
-                                else:
-                                    manual_dm_rows.append(row)
+                            q_dm_duties = """
+                                SELECT id, pno_number, emp_name, rank_name, duty_details, leave_from, leave_to
+                                FROM duty_allocations
+                                WHERE duty_date = %s AND thana = %s
+                                ORDER BY rank_name, emp_name
+                            """
+                            df_dm_duties = pd.read_sql(q_dm_duties, conn_dm, params=[dm_target_date, assigned_thana])
+                            conn_dm.close()
 
-                            target_rows = manual_dm_rows if dm_duty_source == "✋ मैनुअल ड्यूटी" else auto_dm_rows
-
-                            if not target_rows:
-                                st.info(
-                                    f"ℹ️ चयनित तिथि को {'मैनुअल' if dm_duty_source == '✋ मैनुअल ड्यूटी' else 'ऑटो'} "
-                                    f"ड्यूटी में इस थाने का कोई कर्मी नहीं है।"
-                                )
+                            if df_dm_duties.empty:
+                                st.warning(f"⚠️ दिनांक {dm_target_date.strftime('%d-%m-%Y')} को {assigned_thana} में कोई ड्यूटी दर्ज नहीं है।")
                             else:
-                                st.markdown(
-                                    f"##### 📋 {dm_duty_source} सूची - दिनांक {dm_target_date.strftime('%d-%m-%Y')} "
-                                    f"(कुल: {len(target_rows)} कर्मी)"
-                                )
+                                manual_dm_rows = []
+                                auto_dm_rows = []
+                                for _, row in df_dm_duties.iterrows():
+                                    d_str = str(row['duty_details']).strip().lower()
+                                    if d_str in thana_custom_pts_dm or any(
+                                        kw in d_str for kw in ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+                                    ):
+                                        auto_dm_rows.append(row)
+                                    else:
+                                        manual_dm_rows.append(row)
 
-                                with st.form("dm_request_form_v1"):
-                                    st.markdown("**नीचे उन कर्मियों को चेक करें जिनकी ड्यूटी में परिवर्तन करना है:**")
-                                    selected_dm_rows = []
-                                    for r_dm in target_rows:
-                                        pno_c = norm_pno(r_dm['pno_number'])
-                                        chk_label = (
-                                            f"{r_dm['emp_name']} | {r_dm['rank_name']} | PNO: {pno_c} | "
-                                            f"वर्तमान ड्यूटी: {r_dm['duty_details']}"
-                                        )
-                                        if st.checkbox(chk_label, key=f"dm_chk_{r_dm['id']}"):
-                                            selected_dm_rows.append(r_dm)
+                                target_rows = manual_dm_rows if dm_duty_source == "✋ मैनुअल ड्यूटी" else auto_dm_rows
 
-                                    st.markdown("---")
-                                    dm_action_type = st.selectbox(
-                                        "🔧 क्या परिवर्तन करना है?",
-                                        [
-                                            "-- चयन करें --",
-                                            "✏️ ड्यूटी प्रकार संशोधन (Edit)",
-                                            "🚫 ड्यूटी निरस्तीकरण (Cancel/Break)",
-                                            "🔄 कर्मी प्रतिस्थापन (Replace)"
-                                        ],
-                                        key="dm_action_type_v1"
+                                if not target_rows:
+                                    st.info(
+                                        f"ℹ️ चयनित तिथि को {'मैनुअल' if dm_duty_source == '✋ मैनुअल ड्यूटी' else 'ऑटो'} "
+                                        f"ड्यूटी में इस थाने का कोई कर्मी नहीं है।"
+                                    )
+                                else:
+                                    st.markdown(
+                                        f"##### 📋 {dm_duty_source} सूची - दिनांक {dm_target_date.strftime('%d-%m-%Y')} "
+                                        f"(कुल: {len(target_rows)} कर्मी)"
                                     )
 
-                                    dm_new_duty_type = None
-                                    dm_replacement_pno = None
+                                    with st.form("dm_request_form_v1"):
+                                        st.markdown("**नीचे उन कर्मियों को चेक करें जिनकी ड्यूटी में परिवर्तन करना है:**")
+                                        selected_dm_rows = []
+                                        for r_dm in target_rows:
+                                            pno_c = norm_pno(r_dm['pno_number'])
+                                            chk_label = (
+                                                f"{r_dm['emp_name']} | {r_dm['rank_name']} | PNO: {pno_c} | "
+                                                f"वर्तमान ड्यूटी: {r_dm['duty_details']}"
+                                            )
+                                            if st.checkbox(chk_label, key=f"dm_chk_{r_dm['id']}"):
+                                                selected_dm_rows.append(r_dm)
 
-                                    if dm_action_type == "✏️ ड्यूटी प्रकार संशोधन (Edit)":
-                                        dm_new_duty_type = st.selectbox(
-                                            "📋 नई ड्यूटी / अवकाश प्रकार चुनें", DUTY_TYPES, key="dm_new_duty_type_v1"
+                                        st.markdown("---")
+                                        dm_action_type = st.selectbox(
+                                            "🔧 क्या परिवर्तन करना है?",
+                                            [
+                                                "-- चयन करें --",
+                                                "✏️ ड्यूटी प्रकार संशोधन (Edit)",
+                                                "🚫 ड्यूटी निरस्तीकरण (Cancel/Break)",
+                                                "🔄 कर्मी प्रतिस्थापन (Replace)"
+                                            ],
+                                            key="dm_action_type_v1"
                                         )
-                                    elif dm_action_type == "🔄 कर्मी प्रतिस्थापन (Replace)":
-                                        st.caption("ℹ️ प्रतिस्थापन हेतु कृपया ऊपर केवल 1 ही कर्मी चेक करें।")
-                                        dm_replacement_pno = st.text_input(
-                                            "🔁 प्रतिस्थापन हेतु नए (उपलब्ध) कर्मी का PNO दर्ज करें",
-                                            key="dm_replacement_pno_v1",
-                                            placeholder="उदा०: 12345678"
+
+                                        dm_new_duty_type = None
+                                        dm_replacement_pno = None
+
+                                        if dm_action_type == "✏️ ड्यूटी प्रकार संशोधन (Edit)":
+                                            dm_new_duty_type = st.selectbox(
+                                                "📋 नई ड्यूटी / अवकाश प्रकार चुनें", DUTY_TYPES, key="dm_new_duty_type_v1"
+                                            )
+                                        elif dm_action_type == "🔄 कर्मी प्रतिस्थापन (Replace)":
+                                            st.caption("ℹ️ प्रतिस्थापन हेतु कृपया ऊपर केवल 1 ही कर्मी चेक करें।")
+                                            dm_replacement_pno = st.text_input(
+                                                "🔁 प्रतिस्थापन हेतु नए (उपलब्ध) कर्मी का PNO दर्ज करें",
+                                                key="dm_replacement_pno_v1",
+                                                placeholder="उदा०: 12345678"
+                                            ).strip()
+
+                                        dm_reason = st.text_area(
+                                            "📝 कारण दर्ज करें (अधिकतम 50 शब्द)",
+                                            key="dm_reason_v1",
+                                            placeholder="कारण संक्षेप में लिखें...",
+                                            height=100
                                         ).strip()
 
-                                    dm_reason = st.text_area(
-                                        "📝 कारण दर्ज करें (अधिकतम 50 शब्द)",
-                                        key="dm_reason_v1",
-                                        placeholder="कारण संक्षेप में लिखें...",
-                                        height=100
-                                    ).strip()
+                                        btn_dm_submit = st.form_submit_button("📤 अनुरोध सबमिट करें", use_container_width=True)
 
-                                    btn_dm_submit = st.form_submit_button("📤 मुख्यालय को अनुरोध भेजें", use_container_width=True)
+                                        if btn_dm_submit:
+                                            dm_word_count = len(dm_reason.split()) if dm_reason else 0
+                                            if not selected_dm_rows:
+                                                st.error("❌ कृपया कम से कम एक कर्मी चेक करें।")
+                                            elif dm_action_type == "-- चयन करें --":
+                                                st.error("❌ कृपया परिवर्तन का प्रकार चुनें।")
+                                            elif not dm_reason:
+                                                st.error("❌ कृपया कारण दर्ज करें।")
+                                            elif dm_word_count > 50:
+                                                st.error(f"❌ कारण अधिकतम 50 शब्दों में लिखें। (वर्तमान: {dm_word_count} शब्द)")
+                                            elif dm_action_type == "🔄 कर्मी प्रतिस्थापन (Replace)" and len(selected_dm_rows) > 1:
+                                                st.error("❌ प्रतिस्थापन हेतु केवल 1 कर्मी चेक करें।")
+                                            elif dm_action_type == "🔄 कर्मी प्रतिस्थापन (Replace)" and not dm_replacement_pno:
+                                                st.error("❌ प्रतिस्थापन हेतु नए कर्मी का PNO दर्ज करें।")
+                                            else:
+                                                conn_sub = get_db_connection()
+                                                if conn_sub is not None:
+                                                    try:
+                                                        cursor_sub = conn_sub.cursor()
+                                                        cursor_sub.execute("SET NAMES utf8mb4;")
 
-                                    if btn_dm_submit:
-                                        dm_word_count = len(dm_reason.split()) if dm_reason else 0
-                                        if not selected_dm_rows:
-                                            st.error("❌ कृपया कम से कम एक कर्मी चेक करें।")
-                                        elif dm_action_type == "-- चयन करें --":
-                                            st.error("❌ कृपया परिवर्तन का प्रकार चुनें।")
-                                        elif not dm_reason:
-                                            st.error("❌ कृपया कारण दर्ज करें।")
-                                        elif dm_word_count > 50:
-                                            st.error(f"❌ कारण अधिकतम 50 शब्दों में लिखें। (वर्तमान: {dm_word_count} शब्द)")
-                                        elif dm_action_type == "🔄 कर्मी प्रतिस्थापन (Replace)" and len(selected_dm_rows) > 1:
-                                            st.error("❌ प्रतिस्थापन हेतु केवल 1 कर्मी चेक करें।")
-                                        elif dm_action_type == "🔄 कर्मी प्रतिस्थापन (Replace)" and not dm_replacement_pno:
-                                            st.error("❌ प्रतिस्थापन हेतु नए कर्मी का PNO दर्ज करें।")
-                                        else:
-                                            conn_sub = get_db_connection()
-                                            if conn_sub is not None:
-                                                try:
-                                                    cursor_sub = conn_sub.cursor()
-                                                    cursor_sub.execute("SET NAMES utf8mb4;")
+                                                        req_type_map = {
+                                                            "✏️ ड्यूटी प्रकार संशोधन (Edit)": "संशोधन",
+                                                            "🚫 ड्यूटी निरस्तीकरण (Cancel/Break)": "निरस्तीकरण",
+                                                            "🔄 कर्मी प्रतिस्थापन (Replace)": "प्रतिस्थापन"
+                                                        }
+                                                        req_type_val = req_type_map[dm_action_type]
 
-                                                    req_type_map = {
-                                                        "✏️ ड्यूटी प्रकार संशोधन (Edit)": "संशोधन",
-                                                        "🚫 ड्यूटी निरस्तीकरण (Cancel/Break)": "निरस्तीकरण",
-                                                        "🔄 कर्मी प्रतिस्थापन (Replace)": "प्रतिस्थापन"
-                                                    }
-                                                    req_type_val = req_type_map[dm_action_type]
+                                                        replacement_name_val = None
+                                                        replacement_pno_clean = None
+                                                        submit_blocked = False
 
-                                                    replacement_name_val = None
-                                                    replacement_pno_clean = None
-                                                    submit_blocked = False
+                                                        if req_type_val == "प्रतिस्थापन":
+                                                            replacement_pno_clean = norm_pno(dm_replacement_pno)
+                                                            cursor_sub.execute(
+                                                                "SELECT emp_name FROM employees WHERE pno_number = %s AND Thana = %s",
+                                                                [replacement_pno_clean, assigned_thana]
+                                                            )
+                                                            rep_row = cursor_sub.fetchone()
+                                                            if not rep_row:
+                                                                st.error(f"❌ PNO ({replacement_pno_clean}) इस थाने में पंजीकृत नहीं मिला।")
+                                                                submit_blocked = True
+                                                            else:
+                                                                replacement_name_val = rep_row[0]
 
-                                                    if req_type_val == "प्रतिस्थापन":
-                                                        replacement_pno_clean = norm_pno(dm_replacement_pno)
-                                                        cursor_sub.execute(
-                                                            "SELECT emp_name FROM employees WHERE pno_number = %s AND Thana = %s",
-                                                            [replacement_pno_clean, assigned_thana]
-                                                        )
-                                                        rep_row = cursor_sub.fetchone()
-                                                        if not rep_row:
-                                                            st.error(f"❌ PNO ({replacement_pno_clean}) इस थाने में पंजीकृत नहीं मिला।")
-                                                            submit_blocked = True
-                                                        else:
-                                                            replacement_name_val = rep_row[0]
+                                                        if not submit_blocked:
+                                                            insert_count = 0
+                                                            for sel_row in selected_dm_rows:
+                                                                pno_c_ins = norm_pno(sel_row['pno_number'])
+                                                                q_ins_req = """
+                                                                    INSERT INTO duty_modification_requests
+                                                                    (request_type, duty_source, duty_date, pno_number, emp_name, rank_name, thana,
+                                                                     old_duty_details, new_duty_details, replacement_pno, replacement_name, reason, status)
+                                                                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'लंबित')
+                                                                """
+                                                                cursor_sub.execute(q_ins_req, [
+                                                                    req_type_val,
+                                                                    "manual" if dm_duty_source == "✋ मैनुअल ड्यूटी" else "auto",
+                                                                    dm_target_date, pno_c_ins, sel_row['emp_name'], sel_row['rank_name'], assigned_thana,
+                                                                    sel_row['duty_details'],
+                                                                    dm_new_duty_type if req_type_val == "संशोधन" else None,
+                                                                    replacement_pno_clean if req_type_val == "प्रतिस्थापन" else None,
+                                                                    replacement_name_val,
+                                                                    dm_reason
+                                                                ])
+                                                                insert_count += 1
 
-                                                    if not submit_blocked:
-                                                        insert_count = 0
-                                                        for sel_row in selected_dm_rows:
-                                                            pno_c_ins = norm_pno(sel_row['pno_number'])
-                                                            q_ins_req = """
-                                                                INSERT INTO duty_modification_requests
-                                                                (request_type, duty_source, duty_date, pno_number, emp_name, rank_name, thana,
-                                                                 old_duty_details, new_duty_details, replacement_pno, replacement_name, reason, status)
-                                                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'लंबित')
-                                                            """
-                                                            cursor_sub.execute(q_ins_req, [
-                                                                req_type_val,
-                                                                "manual" if dm_duty_source == "✋ मैनुअल ड्यूटी" else "auto",
-                                                                dm_target_date, pno_c_ins, sel_row['emp_name'], sel_row['rank_name'], assigned_thana,
-                                                                sel_row['duty_details'],
-                                                                dm_new_duty_type if req_type_val == "संशोधन" else None,
-                                                                replacement_pno_clean if req_type_val == "प्रतिस्थापन" else None,
-                                                                replacement_name_val,
-                                                                dm_reason
-                                                            ])
-                                                            insert_count += 1
-
-                                                        conn_sub.commit()
-                                                        cursor_sub.close()
-                                                        conn_sub.close()
-                                                        st.success(
-                                                            f"✅ {insert_count} कर्मी हेतु अनुरोध सफलतापूर्वक मुख्यालय को भेज दिया गया। "
-                                                            f"स्वीकृति की प्रतीक्षा करें।"
-                                                        )
-                                                        time.sleep(1.2)
-                                                        st.rerun()
-                                                    else:
-                                                        if conn_sub.is_connected():
+                                                            conn_sub.commit()
+                                                            cursor_sub.close()
                                                             conn_sub.close()
-                                                except Exception as e_dm_sub:
-                                                    st.error(f"अनुरोध सबमिट त्रुटि: {e_dm_sub}")
-                                                    if conn_sub.is_connected(): conn_sub.close()
-                    except Exception as e_dm_load:
-                        st.error(f"ड्यूटी सूची लोड त्रुटि: {e_dm_load}")
-                        if conn_dm.is_connected(): conn_dm.close()
+                                                            st.success(
+                                                                f"✅ {insert_count} कर्मी हेतु अनुरोध सफलतापूर्वक सबमिट हो गया। "
+                                                                f"अब आप '⏳ लंबित अनुरोध' टैब में जाकर इसे स्वीकृत/अस्वीकृत कर सकते हैं।"
+                                                            )
+                                                            time.sleep(1.2)
+                                                            st.rerun()
+                                                        else:
+                                                            if conn_sub.is_connected():
+                                                                conn_sub.close()
+                                                    except Exception as e_dm_sub:
+                                                        st.error(f"अनुरोध सबमिट त्रुटि: {e_dm_sub}")
+                                                        if conn_sub.is_connected(): conn_sub.close()
+                        except Exception as e_dm_load:
+                            st.error(f"ड्यूटी सूची लोड त्रुटि: {e_dm_load}")
+                            if conn_dm.is_connected(): conn_dm.close()
 
-            # ---- अपने द्वारा भेजे गए अनुरोधों की स्थिति ----
-            st.markdown("---")
-            st.markdown("##### 📜 मेरे द्वारा भेजे गए अनुरोध (हाल के 50)")
-            conn_my_req = get_db_connection()
-            if conn_my_req is not None:
-                try:
-                    df_my_req = pd.read_sql("""
-                        SELECT requested_at AS 'भेजा गया समय', duty_date AS 'ड्यूटी तिथि', emp_name AS 'कर्मी',
-                               pno_number AS 'PNO', request_type AS 'अनुरोध प्रकार', reason AS 'कारण',
-                               status AS 'स्थिति', admin_remark AS 'मुख्यालय टिप्पणी'
-                        FROM duty_modification_requests
-                        WHERE thana = %s
-                        ORDER BY requested_at DESC
-                        LIMIT 50
-                    """, conn_my_req, params=[assigned_thana])
-                    conn_my_req.close()
-                    if not df_my_req.empty:
-                        st.dataframe(df_my_req, use_container_width=True, hide_index=True)
+            # =========================================================================
+            # टैब 2: लंबित अनुरोध — स्वीकृत/अस्वीकृत यहीं से
+            # =========================================================================
+            with dm_tab_pending:
+                st.markdown(f"#### ⏳ {assigned_thana} — लंबित ड्यूटी संशोधन अनुरोध")
+                st.caption("नीचे दिए अनुरोधों को स्वीकृत या अस्वीकृत करें। स्वीकृति होते ही सम्बंधित कर्मी तुरंत उस ड्यूटी से हटकर रिजर्व/उपलब्ध सूची में आ जाएगा।")
+
+                conn_pend_th = get_db_connection()
+                if conn_pend_th is not None:
+                    try:
+                        cursor_pend_th = conn_pend_th.cursor()
+                        cursor_pend_th.execute("SET NAMES utf8mb4;")
+                        df_pending_req_th = pd.read_sql("""
+                            SELECT id, requested_at, duty_date, pno_number, emp_name, rank_name, thana,
+                                   duty_source, request_type, old_duty_details, new_duty_details,
+                                   replacement_pno, replacement_name, reason
+                            FROM duty_modification_requests
+                            WHERE status = 'लंबित' AND thana = %s
+                            ORDER BY requested_at ASC
+                        """, conn_pend_th, params=[assigned_thana])
+                        conn_pend_th.close()
+
+                        if df_pending_req_th.empty:
+                            st.info("✅ फ़िलहाल इस थाने का कोई लंबित अनुरोध नहीं है।")
+                        else:
+                            st.warning(f"⚠️ कुल {len(df_pending_req_th)} अनुरोध समीक्षा हेतु लंबित हैं।")
+                            for _, req in df_pending_req_th.iterrows():
+                                duty_src_label = "✋ मैनुअल ड्यूटी" if req['duty_source'] == 'manual' else "🤖 ऑटो ड्यूटी"
+                                exp_title = (
+                                    f"📌 {req['emp_name']} (PNO: {req['pno_number']}) — "
+                                    f"{req['request_type']} — दिनांक: {req['duty_date'].strftime('%d-%m-%Y')}"
+                                )
+                                with st.expander(exp_title):
+                                    rc1, rc2 = st.columns(2)
+                                    with rc1:
+                                        st.markdown(f"**कर्मी का नाम:** {req['emp_name']}")
+                                        st.markdown(f"**पदनाम:** {req['rank_name']}")
+                                        st.markdown(f"**PNO:** {req['pno_number']}")
+                                        st.markdown(f"**ड्यूटी स्रोत:** {duty_src_label}")
+                                        st.markdown(f"**ड्यूटी तिथि:** {req['duty_date'].strftime('%d-%m-%Y')}")
+                                    with rc2:
+                                        st.markdown(f"**अनुरोध प्रकार:** {req['request_type']}")
+                                        st.markdown(f"**वर्तमान ड्यूटी विवरण:** {req['old_duty_details']}")
+                                        if req['request_type'] == "संशोधन":
+                                            st.markdown(f"**प्रस्तावित नई ड्यूटी:** {req['new_duty_details']}")
+                                        elif req['request_type'] == "प्रतिस्थापन":
+                                            st.markdown(f"**प्रतिस्थापन कर्मी:** {req['replacement_name']} (PNO: {req['replacement_pno']})")
+                                        st.markdown(f"**अनुरोध भेजा गया समय:** {req['requested_at']}")
+
+                                    st.markdown(f"**📝 कारण:** {req['reason']}")
+                                    admin_remark_val_th = st.text_input(
+                                        "टिप्पणी (वैकल्पिक)", key=f"dm_th_remark_{req['id']}"
+                                    )
+
+                                    bcol_ap_th, bcol_rj_th = st.columns(2)
+                                    with bcol_ap_th:
+                                        approve_btn_th = st.button(
+                                            "✅ स्वीकृत करें", key=f"dm_th_approve_{req['id']}",
+                                            use_container_width=True, type="primary"
+                                        )
+                                    with bcol_rj_th:
+                                        reject_btn_th = st.button(
+                                            "❌ अस्वीकृत करें", key=f"dm_th_reject_{req['id']}",
+                                            use_container_width=True
+                                        )
+
+                                    if approve_btn_th:
+                                        conn_act_th = get_db_connection()
+                                        if conn_act_th is not None:
+                                            try:
+                                                cursor_act_th = conn_act_th.cursor()
+                                                cursor_act_th.execute("SET NAMES utf8mb4;")
+
+                                                if req['request_type'] == "निरस्तीकरण":
+                                                    cursor_act_th.execute(
+                                                        "DELETE FROM duty_allocations WHERE duty_date = %s AND thana = %s AND (pno_number = %s OR pno_number = %s)",
+                                                        [req['duty_date'], req['thana'], req['pno_number'], req['pno_number'] + '.0']
+                                                    )
+                                                elif req['request_type'] == "संशोधन":
+                                                    cursor_act_th.execute(
+                                                        "UPDATE duty_allocations SET duty_details = %s WHERE duty_date = %s AND thana = %s AND (pno_number = %s OR pno_number = %s)",
+                                                        [req['new_duty_details'], req['duty_date'], req['thana'], req['pno_number'], req['pno_number'] + '.0']
+                                                    )
+                                                elif req['request_type'] == "प्रतिस्थापन":
+                                                    cursor_act_th.execute(
+                                                        "DELETE FROM duty_allocations WHERE duty_date = %s AND thana = %s AND (pno_number = %s OR pno_number = %s)",
+                                                        [req['duty_date'], req['thana'], req['pno_number'], req['pno_number'] + '.0']
+                                                    )
+                                                    rep_pno_clean_th = norm_pno(req['replacement_pno'])
+                                                    cursor_act_th.execute(
+                                                        "SELECT designation, emp_name FROM employees WHERE pno_number = %s",
+                                                        [rep_pno_clean_th]
+                                                    )
+                                                    rep_row_th = cursor_act_th.fetchone()
+                                                    rep_desig_th = rep_row_th[0] if rep_row_th else req['rank_name']
+                                                    rep_name_th = rep_row_th[1] if rep_row_th else req['replacement_name']
+                                                    cursor_act_th.execute("""
+                                                        INSERT INTO duty_allocations (duty_date, pno_number, emp_name, rank_name, thana, duty_details)
+                                                        VALUES (%s, %s, %s, %s, %s, %s)
+                                                        ON DUPLICATE KEY UPDATE duty_details=%s, thana=%s, emp_name=%s, rank_name=%s
+                                                    """, [
+                                                        req['duty_date'], rep_pno_clean_th, rep_name_th,
+                                                        rep_desig_th, req['thana'], req['old_duty_details'],
+                                                        req['old_duty_details'], req['thana'], rep_name_th, rep_desig_th
+                                                    ])
+
+                                                cursor_act_th.execute("""
+                                                    UPDATE duty_modification_requests
+                                                    SET status = 'स्वीकृत', reviewed_at = NOW(), reviewed_by = %s, admin_remark = %s
+                                                    WHERE id = %s
+                                                """, [st.session_state.user_role, admin_remark_val_th, int(req['id'])])
+
+                                                conn_act_th.commit()
+                                                cursor_act_th.close()
+                                                conn_act_th.close()
+                                                st.success(f"✅ अनुरोध स्वीकृत — {req['emp_name']} अब सम्बंधित ड्यूटी से मुक्त होकर उपलब्ध/रिजर्व सूची में है।")
+                                                time.sleep(1.2)
+                                                st.rerun()
+                                            except Exception as e_act_th:
+                                                st.error(f"स्वीकृति प्रक्रिया में त्रुटि: {e_act_th}")
+                                                if conn_act_th.is_connected(): conn_act_th.close()
+
+                                    if reject_btn_th:
+                                        conn_rej_th = get_db_connection()
+                                        if conn_rej_th is not None:
+                                            try:
+                                                cursor_rej_th = conn_rej_th.cursor()
+                                                cursor_rej_th.execute("SET NAMES utf8mb4;")
+                                                cursor_rej_th.execute("""
+                                                    UPDATE duty_modification_requests
+                                                    SET status = 'अस्वीकृत', reviewed_at = NOW(), reviewed_by = %s, admin_remark = %s
+                                                    WHERE id = %s
+                                                """, [st.session_state.user_role, admin_remark_val_th, int(req['id'])])
+                                                conn_rej_th.commit()
+                                                cursor_rej_th.close()
+                                                conn_rej_th.close()
+                                                st.info("❌ अनुरोध अस्वीकृत कर दिया गया।")
+                                                time.sleep(1)
+                                                st.rerun()
+                                            except Exception as e_rej_th:
+                                                st.error(f"अस्वीकृति प्रक्रिया में त्रुटि: {e_rej_th}")
+                                                if conn_rej_th.is_connected(): conn_rej_th.close()
+                    except Exception as e_pend_th:
+                        st.error(f"लंबित अनुरोध लोड त्रुटि: {e_pend_th}")
+                        if conn_pend_th.is_connected(): conn_pend_th.close()
+
+            # =========================================================================
+            # टैब 3: सिर्फ इतिहास (डेट रेंज खोज सहित)
+            # =========================================================================
+            with dm_tab_history:
+                st.markdown(f"#### 📜 {assigned_thana} — अनुरोध इतिहास")
+
+                ih1, ih2, ih3 = st.columns(3)
+                with ih1:
+                    ih_from = st.date_input("तिथि (From)", date.today(), key="th_dm_hist_from_v1")
+                with ih2:
+                    ih_to = st.date_input("तिथि (To)", date.today(), key="th_dm_hist_to_v1")
+                with ih3:
+                    ih_status = st.selectbox("स्थिति फ़िल्टर", ["सभी", "लंबित", "स्वीकृत", "अस्वीकृत"], key="th_dm_hist_status_v1")
+
+                if st.button("🔍 इतिहास खोजें", type="primary", use_container_width=True, key="th_dm_hist_search_v1"):
+                    if ih_from > ih_to:
+                        st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
                     else:
-                        st.info("ℹ️ अभी तक इस थाने से कोई अनुरोध नहीं भेजा गया है।")
-                except Exception as e_my_req:
-                    st.warning(f"अनुरोध इतिहास लोड त्रुटि: {e_my_req}")
-                    if conn_my_req.is_connected(): conn_my_req.close()
+                        conn_my_req = get_db_connection()
+                        if conn_my_req is not None:
+                            try:
+                                q_my_req = """
+                                    SELECT requested_at AS 'भेजा गया समय', duty_date AS 'ड्यूटी तिथि', emp_name AS 'कर्मी',
+                                           pno_number AS 'PNO', request_type AS 'अनुरोध प्रकार', reason AS 'कारण',
+                                           status AS 'स्थिति', reviewed_at AS 'समीक्षा समय',
+                                           reviewed_by AS 'समीक्षक', admin_remark AS 'टिप्पणी'
+                                    FROM duty_modification_requests
+                                    WHERE thana = %s AND duty_date BETWEEN %s AND %s
+                                """
+                                my_req_params = [assigned_thana, ih_from, ih_to]
+                                if ih_status != "सभी":
+                                    q_my_req += " AND status = %s"
+                                    my_req_params.append(ih_status)
+                                q_my_req += " ORDER BY requested_at DESC"
+
+                                df_my_req = pd.read_sql(q_my_req, conn_my_req, params=my_req_params)
+                                conn_my_req.close()
+
+                                if df_my_req.empty:
+                                    st.info("ℹ️ चयनित फ़िल्टर के अनुसार कोई अनुरोध नहीं मिला।")
+                                else:
+                                    st.success(f"✅ कुल {len(df_my_req)} अनुरोध रिकॉर्ड मिले।")
+                                    st.dataframe(df_my_req, use_container_width=True, hide_index=True)
+                            except Exception as e_my_req:
+                                st.warning(f"अनुरोध इतिहास लोड त्रुटि: {e_my_req}")
+                                if conn_my_req.is_connected(): conn_my_req.close()
                     # =====================================================================
         # =====================================================================
         # THANA TAB 7: आज की ड्यूटी स्थिति (लाइव)
@@ -4453,14 +4586,14 @@ else:
                     except Exception:
                         pass
 
-                    # ✅ FIX: सिर्फ "आज" की तारीख नहीं, "कल" की तारीख वाले रिकॉर्ड भी लाएँ —
+                    # ✅ FIX: सिर्फ "आज" की दिनांक नहीं, "कल" की दिनांक वाले रिकॉर्ड भी लाएँ —
                     # क्योंकि रात 12 बजे के बाद तक चलने वाली ड्यूटी (जैसे संतरी, रात्रि अधिकारी
-                    # आदि) का duty_date कॉलम अक्सर "कल" की तारीख पर सेव होता है, भले ही उसका
+                    # आदि) का duty_date कॉलम अक्सर "कल" की दिनांक पर सेव होता है, भले ही उसका
                     # समय आज सुबह तक हो। असली फ़ैसला नीचे समय-आधारित फ़िल्टर से होगा।
                     # ✅ FIX: Tab1 (मैनुअल फीडिंग) की तरह यहाँ भी leave_from/leave_to स्पैन
                     # वाले रिकॉर्ड शामिल करें — भले ही उस रो का duty_date कॉलम आज/कल का न हो।
                     # इसके बिना ऐसे कर्मी Tab1 में "व्यस्त" गिनते थे पर यहाँ कहीं नहीं दिखते थे।
-                    # ✅ FIX 2: multi-day अवकाश की हर तारीख के लिए अलग row DB में सेव होती है
+                    # ✅ FIX 2: multi-day अवकाश की हर दिनांक के लिए अलग row DB में सेव होती है
                     # (सभी की leave_from/leave_to सेम होती है) — इसलिए GROUP BY लगाकर
                     # एक कर्मी की एक ही अवकाश-अवधि को सिर्फ 1 बार दिखाएँ (डुप्लीकेट रोकने हेतु)।
                     q_today_all = """
@@ -4513,7 +4646,7 @@ else:
                             # ✅ FIX: अवकाश को अब अलग मत मानिए — अवकाश भी अब
                             # "DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM" प्रारूप में सेव होता
                             # है, इसलिए नीचे का सामान्य समय-आधारित लॉजिक ही चलेगा। पुराने
-                            # (समय-रहित) अवकाश रिकॉर्ड के लिए नीचे fallback तारीख-आधारित
+                            # (समय-रहित) अवकाश रिकॉर्ड के लिए नीचे fallback दिनांक-आधारित
                             # ही रहेगा, ताकि पुराना डेटा टूटे नहीं।
                             text = str(row['ड्यूटी विवरण'] or "")
                             end_dt_val = None
@@ -4543,7 +4676,7 @@ else:
 
                             if end_dt_val is None:
                                 # कोई समय नहीं मिल पाया (पुराना रिकॉर्ड) — सुरक्षित तरीका:
-                                # सिर्फ आज की तारीख वाला रिकॉर्ड ही दिखाएँ।
+                                # सिर्फ आज की दिनांक वाला रिकॉर्ड ही दिखाएँ।
                                 return row_date_only == date.today()
 
                             return end_dt_val >= now_dt_live_th
@@ -4559,7 +4692,7 @@ else:
                                 "सूची में हैं। पुराना रिकॉर्ड 'डेट रेंज रिपोर्ट' टैब में देखें।"
                             )
                         else:
-                            # ✅ नई सुविधा: गैर-अवकाश ड्यूटी में "तारीख और समय से/तक" कॉलम
+                            # ✅ नई सुविधा: गैर-अवकाश ड्यूटी में "दिनांक और समय से/तक" कॉलम
                             def _extract_start_end_th(row):
                                 start_str, end_str = extract_duty_start_end(row['ड्यूटी विवरण'])
                                 if not start_str and row['__श्रेणी__'] == 'अवकाश':
@@ -4569,11 +4702,11 @@ else:
                                     end_str = lt.strftime('%d-%m-%Y') if lt and str(lt) not in ['None', 'NaT'] else ""
                                 return pd.Series([start_str, end_str])
 
-                            df_today_all[['तारीख और समय से', 'तारीख और समय तक']] = df_today_all.apply(_extract_start_end_th, axis=1)
+                            df_today_all[['दिनांक और समय से', 'दिनांक और समय तक']] = df_today_all.apply(_extract_start_end_th, axis=1)
                             df_today_all['ड्यूटी विवरण'] = df_today_all['ड्यूटी विवरण'].apply(strip_duty_datetime_range)
                             df_th_manual = df_today_all[df_today_all['__श्रेणी__'] == 'मैनुअल ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
                             df_th_auto = df_today_all[df_today_all['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
-                            df_th_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns=['__श्रेणी__', 'तारीख और समय से', 'तारीख और समय तक'])
+                            df_th_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns=['__श्रेणी__', 'दिनांक और समय से', 'दिनांक और समय तक'])
                             df_th_special = df_today_all[df_today_all['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
 
                             st.markdown(
