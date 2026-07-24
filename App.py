@@ -272,7 +272,64 @@ def get_designated_duty_type_options(thana_name):
         finally:
             conn_ddt.close()
     return DESIGNATED_DUTY_TYPES + [c for c in custom_types if c not in DESIGNATED_DUTY_TYPES]
- 
+def update_weekly_off_cycle(thana_name, pno_number, emp_name, rank_name, duty_date, duty_point_text):
+    """
+    हर बार गैर-अवकाश (मैनुअल/ऑटो) ड्यूटी लगने पर साप्ताहिक अवकाश चक्र अपडेट करता है —
+    चक्र की पहली ड्यूटी-तिथि से +6 दिन बाद अवकाश तय होता है; चक्र के भीतर दोबारा ड्यूटी
+    लगने से अवकाश-तिथि नहीं बदलती; अवकाश-तिथि निकलने के बाद अगली ड्यूटी नया चक्र शुरू करती है।
+    """
+    pno_clean = norm_pno(pno_number)
+    conn_wo = get_db_connection()
+    if conn_wo is None:
+        return
+    try:
+        cursor_wo = conn_wo.cursor()
+        cursor_wo.execute("SET NAMES utf8mb4;")
+
+        cursor_wo.execute(
+            "SELECT mobile_number FROM employees WHERE pno_number = %s AND Thana = %s",
+            [pno_clean, thana_name]
+        )
+        mob_row = cursor_wo.fetchone()
+        mobile_val = mob_row[0] if mob_row and mob_row[0] else "N/A"
+
+        cursor_wo.execute(
+            "SELECT cycle_start_date, weekly_off_date FROM weekly_off_tracking WHERE thana_name = %s AND pno_number = %s",
+            [thana_name, pno_clean]
+        )
+        existing_row = cursor_wo.fetchone()
+
+        if existing_row is None or existing_row[1] is None or duty_date > existing_row[1]:
+            new_cycle_start = duty_date
+            new_off_date = duty_date + dt_module.timedelta(days=6)
+        else:
+            new_cycle_start = existing_row[0]
+            new_off_date = existing_row[1]
+
+        cursor_wo.execute("""
+            INSERT INTO weekly_off_tracking
+            (thana_name, pno_number, emp_name, mobile_number, rank_name,
+             cycle_start_date, weekly_off_date, duty_point, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            ON DUPLICATE KEY UPDATE
+            emp_name=%s, mobile_number=%s, rank_name=%s,
+            cycle_start_date=%s, weekly_off_date=%s, duty_point=%s, updated_at=NOW()
+        """, [
+            thana_name, pno_clean, emp_name, mobile_val, rank_name,
+            new_cycle_start, new_off_date, duty_point_text,
+            emp_name, mobile_val, rank_name,
+            new_cycle_start, new_off_date, duty_point_text
+        ])
+
+        conn_wo.commit()
+        cursor_wo.close()
+        conn_wo.close()
+    except Exception:
+        try:
+            if conn_wo.is_connected():
+                conn_wo.close()
+        except Exception:
+            pass   
 # =============================================================================
 # चरण 1: पोर्टल पेज कॉन्फ़िगरेशन
 # =============================================================================
@@ -430,10 +487,10 @@ components.html("""
 # =============================================================================
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+# DB_PASS = "Virajsri@2026"
+# DB_NAME = "balrampur_police"
+DB_PASS = "Virajsri2026"
+DB_NAME = "blr_police"
  
 def get_db_connection():
     try:
@@ -554,7 +611,23 @@ def check_and_initialize_database():
                 UNIQUE KEY unique_thana_pno_duty (thana_name, pno_number, duty_type_name)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
-
+        # ✅ नई सुविधा: साप्ताहिक अवकाश ट्रैकिंग — हर कर्मी का मौजूदा "6-दिन-चक्र" व
+        # उससे बनने वाली अगली साप्ताहिक अवकाश तिथि यहाँ दर्ज रहेगी।
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_off_tracking (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                thana_name VARCHAR(150) NOT NULL,
+                pno_number VARCHAR(50) NOT NULL,
+                emp_name VARCHAR(150) NOT NULL,
+                mobile_number VARCHAR(20) DEFAULT NULL,
+                rank_name VARCHAR(100) NOT NULL,
+                cycle_start_date DATE NOT NULL,
+                weekly_off_date DATE NOT NULL,
+                duty_point VARCHAR(500) DEFAULT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY unique_thana_pno_wo (thana_name, pno_number)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
         conn.commit()
         cursor.close()
         conn.close()
@@ -2702,6 +2775,7 @@ else:
             ("tab5", "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध"),
             ("tab6", "⭐ विशेष ड्यूटी"),
             ("tab7", "📊 आज की ड्यूटी स्थिति (लाइव)"),
+            ("tab8", "🗓️ साप्ताहिक अवकाश"),
         ]
         # ✅ नई सुविधा: थाना लॉगिन के तुरंत बाद डिफ़ॉल्ट रूप से "tab7" (आज की ड्यूटी स्थिति लाइव) खुले
         if "thana_nav_key" not in st.session_state:
@@ -3948,6 +4022,13 @@ else:
                                                         full_duty_string, assigned_thana,
                                                         t_meta['emp_name'], t_meta['designation']
                                                     ])
+                                                    # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — सिर्फ
+                                                    # गैर-अवकाश/गैर-हाजिर/निलम्बित ड्यूटी पर ही लागू
+                                                    if form_duty_main not in ["गैर हाजिर", "निलम्बित"]:
+                                                        update_weekly_off_cycle(
+                                                            assigned_thana, t_pno, t_meta['emp_name'],
+                                                            t_meta['designation'], form_date, full_duty_string
+                                                        )
                                                 inserted_counter += 1
  
                                             conn.commit()
@@ -4565,6 +4646,11 @@ else:
                                                     req_nm, assigned_thana, l_row['emp_name'], req_rk
                                                 ])
                                                 l_success_counter += 1
+                                                # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — ऑटो-ड्यूटी पर भी
+                                                update_weekly_off_cycle(
+                                                    assigned_thana, l_row['PNO_Clean'], l_row['emp_name'],
+                                                    req_rk, local_auto_date, strip_duty_datetime_range(req_nm)
+                                                )
 
                                                 # ✅ रोटेशन सिर्फ उन्हीं के लिए अपडेट करें जो असल में नामित समूह से आए हैं
                                                 if req_duty_type_val in DESIGNATED_RESTRICTED_TYPES_SET and l_row['PNO_Clean'] in narrow_pnos_used:
@@ -6036,4 +6122,72 @@ else:
                                     st.info("ℹ️ इस समय थाने के सभी कर्मियों की ड्यूटी/अवकाश लग चुकी है — कोई कर्मी शेष नहीं है।")
             except Exception as e_top:
                 st.warning(f"⚠️ ड्यूटी स्थिति लोड में त्रुटि: {e_top}")
+                # =====================================================================
+        # THANA TAB 8: साप्ताहिक अवकाश
+        # =====================================================================
+        elif thana_selected_nav == "tab8":
+            st.markdown(f"### 🗓️ {assigned_thana} - साप्ताहिक अवकाश (Weekly Off)")
+            st.caption(
+                "ℹ️ जब भी किसी कर्मी की मैनुअल या ऑटो ड्यूटी लगती है (अवकाश/गैर हाजिर/निलम्बित को छोड़कर), "
+                "तो उसकी ड्यूटी-तिथि से अगले 7वें दिन को यहाँ स्वतः साप्ताहिक अवकाश के रूप में दिखा दिया जाता है।"
+            )
+
+            wo_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="th_wo_view_date")
+
+            conn_wo_view = get_db_connection()
+            if conn_wo_view is not None:
+                try:
+                    cursor_wo_view = conn_wo_view.cursor()
+                    cursor_wo_view.execute("SET NAMES utf8mb4;")
+                    q_wo_today = """
+                        SELECT emp_name, pno_number, mobile_number, duty_point, weekly_off_date
+                        FROM weekly_off_tracking
+                        WHERE thana_name = %s AND weekly_off_date = %s
+                        ORDER BY emp_name ASC
+                    """
+                    df_wo_today = pd.read_sql(q_wo_today, conn_wo_view, params=[assigned_thana, wo_view_date])
+
+                    q_wo_upcoming = """
+                        SELECT emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date
+                        FROM weekly_off_tracking
+                        WHERE thana_name = %s AND weekly_off_date >= %s
+                        ORDER BY weekly_off_date ASC, emp_name ASC
+                    """
+                    df_wo_upcoming = pd.read_sql(q_wo_upcoming, conn_wo_view, params=[assigned_thana, date.today()])
+                    cursor_wo_view.close()
+                    conn_wo_view.close()
+
+                    st.markdown(f"#### 🟡 दिनांक {wo_view_date.strftime('%d-%m-%Y')} को साप्ताहिक अवकाश (कुल: {len(df_wo_today)})")
+                    if not df_wo_today.empty:
+                        df_wo_today_display = pd.DataFrame({
+                            "कर्मी का नाम": df_wo_today['emp_name'],
+                            "PNO": df_wo_today['pno_number'].apply(norm_pno),
+                            "मोबाइल नंबर": df_wo_today['mobile_number'].fillna("N/A"),
+                            "ड्यूटी प्वाइंट": df_wo_today['duty_point'].apply(strip_duty_datetime_range),
+                            "साप्ताहिक अवकाश दिनांक": df_wo_today['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
+                        })
+                        df_wo_today_display.insert(0, 'क्रम सं.', range(1, len(df_wo_today_display) + 1))
+                        st.dataframe(df_wo_today_display, use_container_width=True, hide_index=True)
+                    else:
+                        st.info("ℹ️ इस दिनांक को किसी भी कर्मी का साप्ताहिक अवकाश निर्धारित नहीं है।")
+
+                    st.markdown("---")
+                    st.markdown(f"#### 📋 आगामी सभी साप्ताहिक अवकाश सूची (कुल: {len(df_wo_upcoming)})")
+                    if not df_wo_upcoming.empty:
+                        df_wo_upcoming_display = pd.DataFrame({
+                            "कर्मी का नाम": df_wo_upcoming['emp_name'],
+                            "पदनाम": df_wo_upcoming['rank_name'],
+                            "PNO": df_wo_upcoming['pno_number'].apply(norm_pno),
+                            "मोबाइल नंबर": df_wo_upcoming['mobile_number'].fillna("N/A"),
+                            "ड्यूटी प्वाइंट": df_wo_upcoming['duty_point'].apply(strip_duty_datetime_range),
+                            "साप्ताहिक अवकाश दिनांक": df_wo_upcoming['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
+                        })
+                        df_wo_upcoming_display.insert(0, 'क्रम सं.', range(1, len(df_wo_upcoming_display) + 1))
+                        st.dataframe(df_wo_upcoming_display, use_container_width=True, hide_index=True)
+                    else:
+                        st.info("ℹ️ फ़िलहाल कोई आगामी साप्ताहिक अवकाश दर्ज नहीं है।")
+                except Exception as e_wo_view:
+                    st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_wo_view}")
+                    if conn_wo_view.is_connected():
+                        conn_wo_view.close()
 # Done
