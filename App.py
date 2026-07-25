@@ -162,6 +162,31 @@ def render_sidebar_nav(nav_key, options, title="📂 मेनू"):
     )
     st.markdown("<hr style='margin-top:0;'>", unsafe_allow_html=True)
 
+    # ✅ नई सुविधा: "साप्ताहिक अवकाश" वाले नेव-बटन को हमेशा गुलाबी रंग में अलग दिखाना,
+    # चाहे वह सक्रिय (चयनित) हो या न हो — ताकि इस पर ध्यान आसानी से जाए।
+    components.html("""
+        <script>
+        (function() {
+            function pinkify() {
+                try {
+                    var pDoc = window.parent.document;
+                    var btns = pDoc.querySelectorAll('section[data-testid="stSidebar"] button');
+                    btns.forEach(function(b) {
+                        if (b.innerText && b.innerText.indexOf('साप्ताहिक अवकाश') !== -1) {
+                            b.style.setProperty('background-color', '#FF4FA3', 'important');
+                            b.style.setProperty('color', '#ffffff', 'important');
+                            b.style.setProperty('border', '2px solid #C2186B', 'important');
+                            b.style.setProperty('font-weight', 'bold', 'important');
+                        }
+                    });
+                } catch (e) {}
+            }
+            pinkify();
+            setInterval(pinkify, 800);
+        })();
+        </script>
+    """, height=0)
+
     return st.session_state[nav_key]
 
 def extract_duty_start_end(duty_details_text):
@@ -487,10 +512,10 @@ components.html("""
 # =============================================================================
 DB_HOST = "localhost"
 DB_USER = "root"
-# DB_PASS = "Virajsri@2026"
-# DB_NAME = "balrampur_police"
-DB_PASS = "Virajsri2026"
-DB_NAME = "blr_police"
+DB_PASS = "Virajsri@2026"
+DB_NAME = "balrampur_police"
+# DB_PASS = "Virajsri2026"
+# DB_NAME = "blr_police"
  
 def get_db_connection():
     try:
@@ -1065,6 +1090,7 @@ else:
             ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
             ("tab5", "📜 ड्यूटी संशोधन अनुरोध इतिहास"),
             ("tab6", "⭐ विशेष ड्यूटी"),
+            ("tab7", "🗓️ साप्ताहिक अवकाश (जनपद स्तर)"),
         ]
         hq_selected_nav = render_sidebar_nav("hq_nav_key", hq_nav_options, title="📂 मुख्यालय मेनू")
  
@@ -2127,6 +2153,60 @@ else:
                     st.error(f"विशेष ड्यूटी ग्रिड त्रुटि: {ex_hq_special_view}")
                     if conn_hq_special_view.is_connected():
                         conn_hq_special_view.close()
+                # --- HQ Tab 7: साप्ताहिक अवकाश (जनपद स्तर, सभी थाने) ---
+        elif hq_selected_nav == "tab7":
+            st.markdown("### 🗓️ जनपद बलरामपुर - साप्ताहिक अवकाश (सभी थाने)")
+            st.caption(
+                "ℹ️ जब भी किसी कर्मी की मैनुअल/ऑटो/विशेष ड्यूटी लगती है (अवकाश/गैर हाजिर/निलम्बित को छोड़कर), "
+                "उसकी ड्यूटी-तिथि से अगले 7वें दिन को यहाँ साप्ताहिक अवकाश के रूप में दिखाया जाता है।"
+            )
+            hq_wo_c1, hq_wo_c2 = st.columns(2)
+            with hq_wo_c1:
+                hq_wo_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="hq_wo_view_date")
+            with hq_wo_c2:
+                hq_wo_thana_filter = st.selectbox("🏢 थाना फ़िल्टर", ["जनपद के सभी थाने"] + THANA_LIST, key="hq_wo_thana_filter")
+
+            conn_hq_wo = get_db_connection()
+            if conn_hq_wo is not None:
+                try:
+                    cursor_hq_wo = conn_hq_wo.cursor()
+                    cursor_hq_wo.execute("SET NAMES utf8mb4;")
+                    q_hq_wo_today = "SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date FROM weekly_off_tracking WHERE weekly_off_date = %s"
+                    q_hq_wo_params = [hq_wo_view_date]
+                    if hq_wo_thana_filter != "जनपद के सभी थाने":
+                        q_hq_wo_today += " AND thana_name = %s"
+                        q_hq_wo_params.append(hq_wo_thana_filter)
+                    q_hq_wo_today += " ORDER BY thana_name, emp_name"
+                    df_hq_wo_today = pd.read_sql(q_hq_wo_today, conn_hq_wo, params=q_hq_wo_params)
+                    cursor_hq_wo.close()
+                    conn_hq_wo.close()
+
+                    st.markdown(f"""
+                        <div style="background: linear-gradient(90deg, #C2186B 0%, #FF4FA3 100%); color:#fff;
+                                    padding:10px 16px; border-radius:8px; font-weight:bold; font-size:16px;
+                                    text-align:center; margin-bottom:10px;">
+                            🗓️ दिनांक {hq_wo_view_date.strftime('%d-%m-%Y')} को साप्ताहिक अवकाश (कुल: {len(df_hq_wo_today)})
+                        </div>
+                    """, unsafe_allow_html=True)
+
+                    if not df_hq_wo_today.empty:
+                        df_hq_wo_display = pd.DataFrame({
+                            "थाना": df_hq_wo_today['thana_name'],
+                            "कर्मी का नाम": df_hq_wo_today['emp_name'],
+                            "पदनाम": df_hq_wo_today['rank_name'],
+                            "PNO": df_hq_wo_today['pno_number'].apply(norm_pno),
+                            "मोबाइल नंबर": df_hq_wo_today['mobile_number'].fillna("N/A"),
+                            "ड्यूटी प्वाइंट": df_hq_wo_today['duty_point'].apply(strip_duty_datetime_range),
+                            "साप्ताहिक अवकाश दिनांक": df_hq_wo_today['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
+                        })
+                        df_hq_wo_display.insert(0, 'क्रम सं.', range(1, len(df_hq_wo_display) + 1))
+                        st.dataframe(df_hq_wo_display, use_container_width=True, hide_index=True)
+                    else:
+                        st.info("ℹ️ इस दिनांक को किसी भी थाने में साप्ताहिक अवकाश निर्धारित नहीं है।")
+                except Exception as e_hq_wo:
+                    st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_hq_wo}")
+                    if conn_hq_wo.is_connected():
+                        conn_hq_wo.close()
 
        # --- HQ Tab 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थान अनुरोध प्रबन्धन ---
         elif hq_selected_nav == "tab5":
@@ -2382,6 +2462,50 @@ else:
                         st.error(f"डेटाबेस त्रुटि: {str(e_hierarchy)}")
                     finally:
                         conn_h.close()
+                    # ✅ नई सुविधा: साप्ताहिक अवकाश — इस दायरे (जनपद/परिक्षेत्र/जोन) के सभी थानों का
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown("""
+            <div style="background: linear-gradient(90deg, #C2186B 0%, #FF4FA3 100%); color:#fff;
+                        padding:10px 16px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
+                        text-align:center;">
+                🗓️ साप्ताहिक अवकाश (इस दायरे के सभी थाने)
+            </div>
+        """, unsafe_allow_html=True)
+        h_wo_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="h_wo_view_date")
+
+        if scope_thana_list_filtered:
+            conn_h_wo = get_db_connection()
+            if conn_h_wo is not None:
+                try:
+                    format_strings_h_wo = ','.join(['%s'] * len(scope_thana_list_filtered))
+                    q_h_wo = f"""
+                        SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date
+                        FROM weekly_off_tracking
+                        WHERE thana_name IN ({format_strings_h_wo}) AND weekly_off_date = %s
+                        ORDER BY thana_name, emp_name
+                    """
+                    df_h_wo = pd.read_sql(q_h_wo, conn_h_wo, params=scope_thana_list_filtered + [h_wo_view_date])
+                    conn_h_wo.close()
+
+                    if not df_h_wo.empty:
+                        df_h_wo_display = pd.DataFrame({
+                            "थाना": df_h_wo['thana_name'],
+                            "कर्मी का नाम": df_h_wo['emp_name'],
+                            "पदनाम": df_h_wo['rank_name'],
+                            "PNO": df_h_wo['pno_number'].apply(norm_pno),
+                            "मोबाइल नंबर": df_h_wo['mobile_number'].fillna("N/A"),
+                            "ड्यूटी प्वाइंट": df_h_wo['duty_point'].apply(strip_duty_datetime_range),
+                            "साप्ताहिक अवकाश दिनांक": df_h_wo['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
+                        })
+                        df_h_wo_display.insert(0, 'क्रम सं.', range(1, len(df_h_wo_display) + 1))
+                        st.success(f"✅ कुल {len(df_h_wo_display)} कर्मी।")
+                        st.dataframe(df_h_wo_display, use_container_width=True, hide_index=True)
+                    else:
+                        st.info("ℹ️ इस दिनांक को इस दायरे में साप्ताहिक अवकाश निर्धारित नहीं है।")
+                except Exception as e_h_wo:
+                    st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_h_wo}")
+                    if conn_h_wo.is_connected():
+                        conn_h_wo.close()
     # =========================================================================
     # ✅ नई सुविधा: CIRCLE (सर्किल) USER VIEW — सिर्फ अपने सर्किल के थानों का
     # लाइव ड्यूटी ट्रैकर दिखेगा (HQ Tab1 जैसा, पर सिर्फ सर्किल तक सीमित)
@@ -2755,6 +2879,50 @@ else:
                         st.error(f"डेटाबेस सिंक त्रुटि: {str(e_main_c)}")
                     finally:
                         conn_c.close()
+                    # ✅ नई सुविधा: साप्ताहिक अवकाश — इस सर्किल के सभी थानों का, गुलाबी रंग में हाइलाइट
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown("""
+            <div style="background: linear-gradient(90deg, #C2186B 0%, #FF4FA3 100%); color:#fff;
+                        padding:10px 16px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
+                        text-align:center;">
+                🗓️ साप्ताहिक अवकाश (इस सर्किल के सभी थाने)
+            </div>
+        """, unsafe_allow_html=True)
+        circle_wo_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="circle_wo_view_date")
+
+        if circle_thana_list:
+            conn_c_wo = get_db_connection()
+            if conn_c_wo is not None:
+                try:
+                    format_strings_c_wo = ','.join(['%s'] * len(circle_thana_list))
+                    q_c_wo = f"""
+                        SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date
+                        FROM weekly_off_tracking
+                        WHERE thana_name IN ({format_strings_c_wo}) AND weekly_off_date = %s
+                        ORDER BY thana_name, emp_name
+                    """
+                    df_c_wo = pd.read_sql(q_c_wo, conn_c_wo, params=circle_thana_list + [circle_wo_view_date])
+                    conn_c_wo.close()
+
+                    if not df_c_wo.empty:
+                        df_c_wo_display = pd.DataFrame({
+                            "थाना": df_c_wo['thana_name'],
+                            "कर्मी का नाम": df_c_wo['emp_name'],
+                            "पदनाम": df_c_wo['rank_name'],
+                            "PNO": df_c_wo['pno_number'].apply(norm_pno),
+                            "मोबाइल नंबर": df_c_wo['mobile_number'].fillna("N/A"),
+                            "ड्यूटी प्वाइंट": df_c_wo['duty_point'].apply(strip_duty_datetime_range),
+                            "साप्ताहिक अवकाश दिनांक": df_c_wo['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
+                        })
+                        df_c_wo_display.insert(0, 'क्रम सं.', range(1, len(df_c_wo_display) + 1))
+                        st.success(f"✅ कुल {len(df_c_wo_display)} कर्मी।")
+                        st.dataframe(df_c_wo_display, use_container_width=True, hide_index=True)
+                    else:
+                        st.info("ℹ️ इस दिनांक को इस सर्किल में साप्ताहिक अवकाश निर्धारित नहीं है।")
+                except Exception as e_c_wo:
+                    st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_c_wo}")
+                    if conn_c_wo.is_connected():
+                        conn_c_wo.close()
 
     # =========================================================================
     # THANA USER VIEW
@@ -2768,13 +2936,12 @@ else:
         st.markdown(f"<h1 style='color:#002147; margin-top:0;'>🛡️ थाना  - {assigned_thana}</h1>", unsafe_allow_html=True)
  
         thana_nav_options = [
-            ("tab1", "✍️ दैनिक ड्यूटी मैनुअल FEEDING (रजिस्टर विंग)"),
+            ("tab7", "📊 आज की ड्यूटी स्थिति (लाइव)"),
+            ("tab1", "✍️ दैनिक ड्यूटी फीडिंग (सामान्य + विशेष)"),
             ("tab2", "🤖 स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन"),
             ("tab3", "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें"),
             ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
             ("tab5", "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध"),
-            ("tab6", "⭐ विशेष ड्यूटी"),
-            ("tab7", "📊 आज की ड्यूटी स्थिति (लाइव)"),
             ("tab8", "🗓️ साप्ताहिक अवकाश"),
         ]
         # ✅ नई सुविधा: थाना लॉगिन के तुरंत बाद डिफ़ॉल्ट रूप से "tab7" (आज की ड्यूटी स्थिति लाइव) खुले
@@ -2785,19 +2952,30 @@ else:
         # =====================================================================
         # THANA TAB 6: Special Duty
         # =====================================================================
-        if thana_selected_nav == "tab6":
-            st.markdown(f"#### ⭐ {assigned_thana} - विशेष ड्यूटी प्रविष्टि")
-            st.caption("यह टैब अलग से विशेष ड्यूटी जैसे संतरी, होमगार्ड, महिला हेल्पडेस्क, मेडिकल, साइबर हेल्पडेस्क आदि के लिए है।")
-
-            sp_col1, sp_col2 = st.columns(2)
-            with sp_col1:
-                special_date = st.date_input("📅 विशेष ड्यूटी की तिथि", date.today(), key="special_duty_date")
-            with sp_col2:
-                special_duty_main = st.selectbox(
-                    "📋 विशेष ड्यूटी प्रकार",
-                    SPECIAL_DUTY_TYPES,
-                    key="special_duty_main"
+        if thana_selected_nav == "tab1":
+            st.markdown(f"#### 📝 {assigned_thana} - दैनिक ड्यूटी फीडिंग (सामान्य + विशेष)")
+            st.markdown("### 🎯 ड्यूटी दिनांक एवं कैटेगरी चुनें")
+            fd_col1_m, fd_col2_m = st.columns(2)
+            with fd_col1_m:
+                form_date = st.date_input(
+                    "📅 ड्यूटी की दिनांक", date.today(), min_value=date.today(), key="th_f_date_outer"
                 )
+            with fd_col2_m:
+                # ✅ नई सुविधा: सामान्य + विशेष दोनों तरह की ड्यूटी अब एक ही ड्रॉपडाउन में —
+                # DUTY_TYPES में "संतरी ड्यूटी" जैसे कुछ नाम दो बार हैं (सामान्य + विशेष सूची
+                # दोनों में), इसलिए dedupe करके दिखाया जा रहा है; वैल्यू वही रहती है, validation पर असर नहीं।
+                MERGED_DUTY_TYPES_DROPDOWN = list(dict.fromkeys(DUTY_TYPES))
+                form_duty_main = st.selectbox(
+                    "📋 ड्यूटी / अवकाश की कैटेगरी", MERGED_DUTY_TYPES_DROPDOWN, key="th_f_main_dt_outer"
+                )
+            _is_special_selected = (
+                form_duty_main in SPECIAL_DUTY_TYPES
+                and form_duty_main != "कृपया विशेष ड्यूटी का चयन करें"
+            )
+
+        if thana_selected_nav == "tab1" and _is_special_selected:
+            special_date = form_date
+            special_duty_main = form_duty_main
 
             special_is_officer = special_duty_main in {"दिवसाधिकारी", "रात्रि अधिकारी", "दिवसाधिकारी / रात्रि अधिकारी"}
             is_sentry_duty = (special_duty_main == "संतरी ड्यूटी")
@@ -3071,6 +3249,12 @@ else:
                                                 )
                                                 if special_duty_desc_sentry:
                                                     full_duty_str += f" - {special_duty_desc_sentry}"
+                                                # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — प्रति कर्मी
+                                                # सिर्फ एक बार (sentry_day1 को चक्र-आधार मानकर), भले ही
+                                                # नीचे के लूप में उसकी 2 तारीख़ों की row सेव हो रही हों।
+                                                update_weekly_off_cycle(
+                                                    assigned_thana, p_pno, p_name, p_desig, sentry_day1, full_duty_str
+                                                )
                                                 for bucket_date in [sentry_day1, sentry_day2]:
                                                     q_ins_sentry = """
                                                         INSERT INTO duty_allocations
@@ -3457,6 +3641,13 @@ else:
                                             full_duty_string, assigned_thana,
                                             t_meta_special['emp_name'], t_meta_special['designation']
                                         ])
+                                        # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — विशेष ड्यूटी की
+                                        # सूची में कहीं भी "अवकाश/गैर हाजिर/निलम्बित" नहीं है, इसलिए
+                                        # यहाँ बिना किसी शर्त के लागू होगा।
+                                        update_weekly_off_cycle(
+                                            assigned_thana, t_pno_special, t_meta_special['emp_name'],
+                                            t_meta_special['designation'], special_date, full_duty_string
+                                        )
                                         inserted_counter_special += 1
 
                                     conn_save_special.commit()
@@ -3540,33 +3731,7 @@ else:
                                     if conn_save_special.is_connected():
                                         conn_save_special.close()
 
-        # =====================================================================
-        # THANA TAB 1: Manual Feeding — FULLY FIXED
-        # =====================================================================
-        elif thana_selected_nav == "tab1":
-            st.markdown(f"#### 📝 {assigned_thana} - दैनिक ड्यूटी मैनुअल प्रविष्टि")
-
-            st.markdown("### 🎯 ड्यूटी दिनांक एवं कैटेगरी चुनें")
-            fd_col1, fd_col2 = st.columns(2)
-            with fd_col1:
-                form_date = st.date_input(
-                    "📅 ड्यूटी की दिनांक",
-                    date.today(),
-                    min_value=date.today(),
-                    key="th_f_date_outer"
-                )
-            with fd_col2:
-                # ✅ नई सुविधा: विशेष ड्यूटी टैब वाले सभी ड्यूटी प्रकार (संतरी, होमगार्ड,
-                # पी0आर0डी0, महिला हेल्पडेस्क, मेडिकल, दिवसाधिकारी आदि) अब यहाँ मैनुअल
-                # फीडिंग कैटेगरी में नहीं दिखेंगे — वे सिर्फ "⭐ विशेष ड्यूटी" टैब में रहेंगे।
-                MANUAL_FEEDING_DUTY_TYPES = [
-                    dt_item for dt_item in DUTY_TYPES if dt_item not in SPECIAL_DUTY_TYPES
-                ]
-                form_duty_main = st.selectbox(
-                    "📋 ड्यूटी / अवकाश की कैटेगरी",
-                    MANUAL_FEEDING_DUTY_TYPES,
-                    key="th_f_main_dt_outer"
-                )
+        if thana_selected_nav == "tab1" and not _is_special_selected:
  
             # ✅ FIX: date बदले तो multiselect key reset — dropdown auto-fresh
             if st.session_state.tab1_last_date != str(form_date):
@@ -3853,6 +4018,30 @@ else:
                             if form_duty_desc else
                             f"{sentry_start_dt_full.strftime('%d-%m-%Y %H:%M')} से {sentry_end_dt_full.strftime('%d-%m-%Y %H:%M')}"
                         )
+                    elif form_duty_main == "अन्य ड्यूटी":
+                        st.markdown("#### ⏰ ड्यूटी अवधि")
+                        # ✅ नई सुविधा: "अन्य ड्यूटी" हेतु भी प्रारम्भ/समाप्ति दिनांक व समय
+                        atc1, atc2 = st.columns(2)
+                        with atc1:
+                            any_duty_start_date = st.date_input("प्रारम्भ दिनांक", value=form_date, min_value=date.today(), key="th_any_duty_start_date")
+                            any_duty_start_time = st.time_input("प्रारम्भ समय", value=dt_module.time(9, 0), key="th_any_duty_start_time")
+                        with atc2:
+                            any_duty_end_date = st.date_input("समाप्ति दिनांक", value=form_date, min_value=any_duty_start_date, key="th_any_duty_end_date")
+                            any_duty_end_time = st.time_input("समाप्ति समय", value=dt_module.time(17, 0), key="th_any_duty_end_time")
+                        any_duty_start_dt_full = datetime.combine(any_duty_start_date, any_duty_start_time)
+                        any_duty_end_dt_full = datetime.combine(any_duty_end_date, any_duty_end_time)
+                        # ✅ नई सुविधा: यदि प्रारम्भ दिनांक आज की है, तो प्रारम्भ समय वर्तमान (लाइव)
+                        # समय से पहले का नहीं होना चाहिए — तुरंत चेतावनी दिखाएँ।
+                        if any_duty_start_date == date.today() and any_duty_start_dt_full < datetime.now():
+                            st.error(
+                                f"❌ प्रारम्भ समय वर्तमान समय ({datetime.now().strftime('%H:%M')}) से पहले का नहीं हो सकता। "
+                                f"कृपया सही समय चुनें।"
+                            )
+                        form_duty_desc = (
+                            f"{form_duty_desc} | {any_duty_start_dt_full.strftime('%d-%m-%Y %H:%M')} से {any_duty_end_dt_full.strftime('%d-%m-%Y %H:%M')}"
+                            if form_duty_desc else
+                            f"{any_duty_start_dt_full.strftime('%d-%m-%Y %H:%M')} से {any_duty_end_dt_full.strftime('%d-%m-%Y %H:%M')}"
+                        )
  
                     st.markdown("<br>", unsafe_allow_html=True)
                     bcol1, bcol2, bcol3 = st.columns([1.5, 1.5, 1])
@@ -3881,6 +4070,16 @@ else:
                             if is_leave_selected and len(selected_ui_labels) > 1:
                                 st.error("❌ अवकाश हेतु एक बार में केवल 1 ही कर्मी चुना जा सकता है।")
                                 validation_passed = False
+                                if form_duty_main == "अन्य ड्यूटी":
+                                 if any_duty_end_dt_full <= any_duty_start_dt_full:
+                                    st.error("❌ समाप्ति दिनांक/समय, प्रारम्भ दिनांक/समय के बाद का होना चाहिए।")
+                                    validation_passed = False
+                                 if any_duty_start_date < date.today():
+                                    st.error("❌ प्रारम्भ दिनांक आज से पहले की नहीं हो सकती।")
+                                    validation_passed = False
+                                elif any_duty_start_date == date.today() and any_duty_start_dt_full < datetime.now():
+                                    st.error(f"❌ प्रारम्भ समय वर्तमान समय ({datetime.now().strftime('%H:%M')}) से पहले का नहीं हो सकता।")
+                                    validation_passed = False
                             if form_duty_main in ["कार्यालय ड्यूटी"]:
                                 # ✅ FIX: अब घण्टे-गणना पूरी दिनांक+समय (duty_start_dt_full/duty_end_dt_full)
                                 # के आधार पर होगी, ताकि अगले दिन तक फैली ड्यूटी की सही गणना हो
@@ -4022,9 +4221,11 @@ else:
                                                         full_duty_string, assigned_thana,
                                                         t_meta['emp_name'], t_meta['designation']
                                                     ])
-                                                    # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — सिर्फ
-                                                    # गैर-अवकाश/गैर-हाजिर/निलम्बित ड्यूटी पर ही लागू
-                                                    if form_duty_main not in ["गैर हाजिर", "निलम्बित"]:
+                                                    # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — सिर्फ इस
+                                                    # else-शाखा (गैर-अवकाश, यानी single-date सामान्य ड्यूटी)
+                                                    # में, और वह भी "अवकाश"(किसी भी प्रकार)/"गैर हाजिर"/
+                                                    # "निलम्बित" को छोड़कर बाकी सभी ड्यूटी पर लागू।
+                                                    if "अवकाश" not in form_duty_main and form_duty_main not in ["गैर हाजिर", "निलम्बित"]:
                                                         update_weekly_off_cycle(
                                                             assigned_thana, t_pno, t_meta['emp_name'],
                                                             t_meta['designation'], form_date, full_duty_string
@@ -4079,7 +4280,7 @@ else:
                 st.markdown("""
                 <div style='background:#e8f4f8; padding:10px; border-radius:6px; color:#000;'>
                 <b>📋 Excel Format (कुल 10 कॉलम, सभी अनिवार्य):</b><br>
-                Col 1: क्रम_सं | Col 2: ड्यूटी_प्रकार | Col 3: ड्यूटी_प्वाइंट | Col 4: ड्यूटी_विवरण<br>
+                Col 1: क्रम_सं | Col 2: ड्यूटी_का स्थान (थाना स्थानीय के समस्त कर्मी विवरण टैब के कॉलम 5 में उपलब्ध नामित ड्यूटी का स्थान से सटीक मिलान अनिवार्य) | Col 3: ड्यूटी_प्वाइंट | Col 4: ड्यूटी_विवरण<br>
                 Col 5: पदनाम | Col 6: कर्मी_संख्या | Col 7: दिनांक_से (DD-MM-YYYY) | Col 8: समय_से (HH:MM)<br>
                 Col 9: दिनांक_तक (DD-MM-YYYY) | Col 10: समय_तक (HH:MM)<br><br>
                 ⭐ <b>होमगार्ड / पी0आर0डी0 हेतु विशेष नियम:</b> यदि Col 5 (पदनाम) में 'होमगार्ड' या
@@ -4862,8 +5063,8 @@ else:
                 <b>📋 Excel Format (कुल 6 कॉलम):</b><br>
                 Col 1: PNO_नंबर (अनिवार्य) | Col 2: कर्मी_का_नाम (अनिवार्य) |
                 Col 3: मोबाइल_नंबर (वैकल्पिक) | Col 4: पदनाम (अनिवार्य — सूची में से सही नाम लिखें)<br>
-                Col 5: नामित_ड्यूटी_प्रकार (वैकल्पिक — जैसे 'कार्यालय ड्यूटी'; लागू न हो तो खाली छोड़ें) |
-                Col 6: ड्यूटी_प्रकार_पारी (केवल होमगार्ड/पी0आर0डी0 हेतु अनिवार्य — 'दिन' या 'रात्रि' लिखें)
+                Col 5: नामित_ड्यूटी_का स्थान (अनिवार्य) |
+                Col 6: ड्यूटी_प्रकार_पारी (केवल होमगार्ड/पी0आर0डी0 हेतु अनिवार्य — 'दिन  की ड्यूटी' या 'रात्रि की ड्यूटी' लिखें)
                 </div>
                 """, unsafe_allow_html=True)
                 st.caption("✅ मान्य पदनाम: " + ", ".join(DESIGNATION_LIST))
@@ -5270,22 +5471,43 @@ else:
                             if df_dm_duties.empty:
                                 st.warning(f"⚠️ दिनांक {dm_target_date.strftime('%d-%m-%Y')} को {assigned_thana} में कोई ड्यूटी दर्ज नहीं है।")
                             else:
+                                # ✅ FIX: पहले सिर्फ custom-point-नाम/keyword से मैनुअल-बनाम-ऑटो तय
+                                # होता था, जिससे Excel वाली ऑटो-ड्यूटी कभी "ऑटो" में नहीं दिखती थी
+                                # और संतरी जैसी विशेष ड्यूटी ग़लती से "मैनुअल" में आ जाती थी। अब बाकी
+                                # पूरे सिस्टम जैसी ही मानक categorize_duty_detail() जाँच, साथ ही अब
+                                # तीसरा विकल्प "⭐ विशेष ड्यूटी" भी अलग से पहचाना जाता है।
+                                dm_common_keywords = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
                                 manual_dm_rows = []
                                 auto_dm_rows = []
+                                special_dm_rows = []
                                 for _, row in df_dm_duties.iterrows():
-                                    d_str = str(row['duty_details']).strip().lower()
-                                    if d_str in thana_custom_pts_dm or any(
-                                        kw in d_str for kw in ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
-                                    ):
+                                    d_category = categorize_duty_detail(
+                                        row['duty_details'], thana_custom_pts_dm, dm_common_keywords
+                                    )
+                                    if d_category == "ऑटो-ड्यूटी":
                                         auto_dm_rows.append(row)
-                                    else:
+                                    elif d_category == "मैनुअल ड्यूटी":
                                         manual_dm_rows.append(row)
+                                    elif d_category == "विशेष ड्यूटी":
+                                        special_dm_rows.append(row)
+                                    # ✅ "अवकाश" श्रेणी अब भी इस अनुरोध टूल के दायरे से बाहर है —
+                                    # अवकाश रद्द/संशोधित करने के लिए मैनुअल फीडिंग टैब से दोबारा
+                                    # सही एंट्री करें।
 
-                                target_rows = manual_dm_rows if dm_duty_source == "✋ मैनुअल ड्यूटी" else auto_dm_rows
+                                target_rows = (
+                                    manual_dm_rows if dm_duty_source == "✋ मैनुअल ड्यूटी"
+                                    else auto_dm_rows if dm_duty_source == "🤖 ऑटो ड्यूटी"
+                                    else special_dm_rows
+                                )
 
                                 if not target_rows:
+                                    _dm_src_label_msg = (
+                                        'मैनुअल' if dm_duty_source == '✋ मैनुअल ड्यूटी'
+                                        else 'ऑटो' if dm_duty_source == '🤖 ऑटो ड्यूटी'
+                                        else 'विशेष'
+                                    )
                                     st.info(
-                                        f"ℹ️ चयनित तिथि को {'मैनुअल' if dm_duty_source == '✋ मैनुअल ड्यूटी' else 'ऑटो'} "
+                                        f"ℹ️ चयनित तिथि को {_dm_src_label_msg} "
                                         f"ड्यूटी में इस थाने का कोई कर्मी नहीं है।"
                                     )
                                 else:
@@ -5719,7 +5941,7 @@ else:
                     )
                     th_summary_custom_pts = set([r[0] for r in cursor_th_summary.fetchall()])
                     # ✅ FIX: अब emp_name भी साथ लाएँगे ताकि पदवार नाम-सूची दिखाई जा सके
-                    q_th_all = "SELECT emp_name, rank_name, duty_details FROM duty_allocations WHERE duty_date = %s AND thana = %s"
+                    q_th_all = "SELECT emp_name, pno_number, rank_name, duty_details FROM duty_allocations WHERE duty_date = %s AND thana = %s"
                     df_th_all = pd.read_sql(q_th_all, conn_th_summary, params=[th_view_date, assigned_thana])
 
                     cursor_th_summary.execute(
@@ -5801,9 +6023,14 @@ else:
                         "पद", ["-- पद चुनें --"] + busy_ranks, key="th_summary_busy_rank_select"
                     )
                     if selected_busy_rank != "-- पद चुनें --":
-                        names_busy = df_th_all[df_th_all['rank_name'] == selected_busy_rank]['emp_name'].tolist()
-                        st.success(f"✅ कुल {len(names_busy)} कर्मी:")
-                        st.dataframe(pd.DataFrame({"नाम": names_busy}), hide_index=True, use_container_width=True)
+                        df_busy_display = df_th_all[df_th_all['rank_name'] == selected_busy_rank][
+                            ['emp_name', 'pno_number']
+                        ].reset_index(drop=True)
+                        df_busy_display.columns = ['नाम', 'PNO']
+                        df_busy_display['PNO'] = df_busy_display['PNO'].apply(norm_pno)
+                        df_busy_display.insert(0, 'क्रम सं.', range(1, len(df_busy_display) + 1))
+                        st.success(f"✅ कुल {len(df_busy_display)} कर्मी:")
+                        st.dataframe(df_busy_display, hide_index=True, use_container_width=True)
                 else:
                     st.caption("इस दिनांक को कोई ड्यूटी दर्ज नहीं है।")
             with drill_col2:
@@ -5835,7 +6062,7 @@ else:
                     df_th_remaining_summary.to_excel(writer, sheet_name='शेष उपलब्ध (पदवार)', index=False)
                 summary_excel_buf.seek(0)
                 st.download_button(
-                    label="⬇️ समरी Excel में डाउनलोड करें",
+                    label="⬇️ समरी विवरण Excel में डाउनलोड करें",
                     data=summary_excel_buf,
                     file_name=f"duty_summary_{assigned_thana}_{th_view_date.strftime('%Y%m%d')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -5972,6 +6199,8 @@ else:
                             # ✅ नई सुविधा: गैर-अवकाश ड्यूटी में "दिनांक और समय से/तक" कॉलम
                             def _extract_start_end_th(row):
                                 start_str, end_str = extract_duty_start_end(row['ड्यूटी विवरण'])
+                                if "पारी:" in str(row['ड्यूटी विवरण'] or ""):
+                                    return pd.Series(["", ""])
                                 if not start_str and row['__श्रेणी__'] == 'अवकाश':
                                     lf = row['अवकाश से']
                                     lt = row['अवकाश तक']
