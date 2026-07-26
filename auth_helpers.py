@@ -16,11 +16,11 @@ import mysql.connector
 
 DB_HOST = "localhost"
 DB_USER = "root"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+DB_PASS = "Virajsri2026"
+DB_NAME = "blr_police"
 
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
+# DB_PASS = "Virajsri@2026"
+# DB_NAME = "balrampur_police"
 
 
 def _get_conn():

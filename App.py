@@ -5104,7 +5104,11 @@ else:
                                 row_label = f"पंक्ति {ex_idx + 2}"
                                 pno_val = str(ex_row['PNO_नंबर']).strip() if not pd.isna(ex_row['PNO_नंबर']) else ""
                                 name_val = str(ex_row['कर्मी_का_नाम']).strip() if not pd.isna(ex_row['कर्मी_का_नाम']) else ""
-                                mobile_val = str(ex_row['मोबाइल_नंबर']).strip() if not pd.isna(ex_row['मोबाइल_नंबर']) else ""
+                                # ✅ FIX: PNO की तरह मोबाइल नंबर पर भी norm_pno() लगाया — वरना
+                                # Excel में कोई एक भी मोबाइल-सेल खाली होने पर पूरा कॉलम "9876543210.0"
+                                # जैसा बन जाता है (pandas float dtype), जिससे सही नंबर भी
+                                # "10 अंकों का होना चाहिए" वाली एरर दे देता था।
+                                mobile_val = norm_pno(ex_row['मोबाइल_नंबर']) if not pd.isna(ex_row['मोबाइल_नंबर']) else ""
                                 desig_val = str(ex_row['पदनाम']).strip() if not pd.isna(ex_row['पदनाम']) else ""
                                 ddt_val = str(ex_row['नामित_ड्यूटी_प्रकार']).strip() if not pd.isna(ex_row['नामित_ड्यूटी_प्रकार']) else ""
                                 shift_raw_val = str(ex_row['ड्यूटी_प्रकार_पारी']).strip() if not pd.isna(ex_row['ड्यूटी_प्रकार_पारी']) else ""
