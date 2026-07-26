@@ -1,5 +1,7 @@
 import time
 import warnings
+import secrets
+import bcrypt
 import datetime as dt_module
 from datetime import datetime, date
 # तृतीय-पक्षीय महत्वपूर्ण लाइब्रेरीज़
@@ -1091,6 +1093,7 @@ else:
             ("tab5", "📜 ड्यूटी संशोधन अनुरोध इतिहास"),
             ("tab6", "⭐ विशेष ड्यूटी"),
             ("tab7", "🗓️ साप्ताहिक अवकाश (जनपद स्तर)"),
+            ("tab8", "🔑 यूज़र लॉगिन/पासवर्ड प्रबंधन"),
         ]
         hq_selected_nav = render_sidebar_nav("hq_nav_key", hq_nav_options, title="📂 मुख्यालय मेनू")
  
@@ -1613,6 +1616,12 @@ else:
                                     try:
                                         cursor_del_emp = conn_del_emp.cursor()
                                         cursor_del_emp.execute("SET NAMES utf8mb4;")
+                                        # ✅ FIX: employees डिलीट करने से पहले employee_leaves (Foreign
+                                        # Key संदर्भ) के रिकॉर्ड भी हटाना अनिवार्य है, वरना डिलीट फेल होगा।
+                                        cursor_del_emp.execute(
+                                            "DELETE FROM employee_leaves WHERE pno_number IN (SELECT pno_number FROM employees WHERE Thana = %s)",
+                                            [del_emp_thana]
+                                        )
                                         # ✅ पहले उस थाने की समस्त duty_allocations (Foreign Key की वजह से)
                                         cursor_del_emp.execute(
                                             "DELETE FROM duty_allocations WHERE thana = %s", [del_emp_thana]
@@ -2201,12 +2210,134 @@ else:
                         })
                         df_hq_wo_display.insert(0, 'क्रम सं.', range(1, len(df_hq_wo_display) + 1))
                         st.dataframe(df_hq_wo_display, use_container_width=True, hide_index=True)
+                        df_hq_wo_display.insert(0, 'क्रम सं.', range(1, len(df_hq_wo_display) + 1))
+                        # ✅ नई सुविधा: "साप्ताहिक अवकाश दिनांक" कॉलम को हरे रंग में हाइलाइट
+                        # करना — ताकि उस ख़ास तारीख़ पर तुरंत ध्यान जाए (थाना Tab8 जैसा ही)।
+                        def _highlight_hq_wo_date_col(df_wo_style):
+                            styles = pd.DataFrame('', index=df_wo_style.index, columns=df_wo_style.columns)
+                            if 'साप्ताहिक अवकाश दिनांक' in df_wo_style.columns:
+                                styles['साप्ताहिक अवकाश दिनांक'] = 'background-color:#A5D6A7; font-weight:bold; color:#1B5E20;'
+                            return styles
+                        styled_hq_wo_today = df_hq_wo_display.style.apply(_highlight_hq_wo_date_col, axis=None)
+                        try:
+                            styled_hq_wo_today = styled_hq_wo_today.hide(axis="index")
+                        except Exception:
+                            try:
+                                styled_hq_wo_today = styled_hq_wo_today.hide_index()
+                            except Exception:
+                                pass
+                        st.dataframe(styled_hq_wo_today, use_container_width=True)
                     else:
                         st.info("ℹ️ इस दिनांक को किसी भी थाने में साप्ताहिक अवकाश निर्धारित नहीं है।")
                 except Exception as e_hq_wo:
                     st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_hq_wo}")
                     if conn_hq_wo.is_connected():
                         conn_hq_wo.close()
+                        # --- HQ Tab 8: यूज़र लॉगिन/पासवर्ड प्रबंधन (बलरामपुर के थानों को छोड़कर) ---
+        elif hq_selected_nav == "tab8":
+            st.markdown("### 🔑 यूज़र लॉगिन/पासवर्ड प्रबंधन")
+            st.info(
+                "ℹ️ यहाँ बलरामपुर जनपद के थानों को छोड़कर बाकी सभी (नए जनपद के थाना/सर्किल/जनपद-HQ/"
+                "परिक्षेत्र/जोन) यूज़र दिखेंगे। असली पासवर्ड कहीं भी सेव नहीं होता — यहाँ से सिर्फ "
+                "नया अस्थायी पासवर्ड जनरेट किया जा सकता है, जो अगली बार लॉगिन करते ही यूज़र को खुद "
+                "बदलना होगा (जैसा 'पहली बार लॉगिन' पर होता है)।"
+            )
+
+            conn_pu = get_db_connection()
+            df_portal_users = pd.DataFrame()
+            if conn_pu is not None:
+                try:
+                    q_portal_users = """
+                        SELECT pu.id, pu.username, pu.role, pu.must_change_password,
+                               pu.last_password_change,
+                               t.thana_name, dt.district_name AS thana_district,
+                               c.circle_name, d.district_name AS hq_district,
+                               r.range_name, z.zone_name
+                        FROM portal_users pu
+                        LEFT JOIN thanas t ON pu.thana_id = t.id
+                        LEFT JOIN districts dt ON t.district_id = dt.id
+                        LEFT JOIN circles c ON pu.circle_id = c.id
+                        LEFT JOIN districts d ON pu.district_id = d.id
+                        LEFT JOIN ranges r ON pu.range_id = r.id
+                        LEFT JOIN zones z ON pu.zone_id = z.id
+                        WHERE NOT (pu.role = 'thana' AND dt.district_name = 'बलरामपुर')
+                        ORDER BY pu.role, pu.username
+                    """
+                    df_portal_users = pd.read_sql(q_portal_users, conn_pu)
+                    conn_pu.close()
+                except Exception as e_pu:
+                    st.error(f"यूज़र सूची लोड त्रुटि: {e_pu}")
+                    if conn_pu.is_connected():
+                        conn_pu.close()
+
+            if df_portal_users.empty:
+                st.info("💡 फ़िलहाल दिखाने योग्य कोई यूज़र नहीं मिला।")
+            else:
+                def _scope_label(row):
+                    if row['role'] == 'thana':
+                        return f"थाना: {row['thana_name']} ({row['thana_district']})"
+                    elif row['role'] == 'circle':
+                        return f"सर्किल: {row['circle_name']}"
+                    elif row['role'] == 'district_hq':
+                        return f"जनपद HQ: {row['hq_district']}"
+                    elif row['role'] == 'range_hq':
+                        return f"परिक्षेत्र: {row['range_name']}"
+                    elif row['role'] == 'zone_hq':
+                        return f"जोन: {row['zone_name']}"
+                    return "—"
+
+                df_portal_users['दायरा'] = df_portal_users.apply(_scope_label, axis=1)
+                df_portal_users['पासवर्ड स्थिति'] = df_portal_users['must_change_password'].apply(
+                    lambda v: "⚠️ पहली बार — अभी नहीं बदला" if v else "✅ यूज़र द्वारा सेट किया गया"
+                )
+                df_display_pu = df_portal_users[
+                    ['username', 'role', 'दायरा', 'पासवर्ड स्थिति', 'last_password_change']
+                ].rename(columns={
+                    'username': 'यूज़रनेम', 'role': 'भूमिका', 'last_password_change': 'अंतिम परिवर्तन समय'
+                })
+                df_display_pu.insert(0, 'क्रम सं.', range(1, len(df_display_pu) + 1))
+                st.success(f"✅ कुल {len(df_display_pu)} यूज़र मिले।")
+                st.dataframe(df_display_pu, use_container_width=True, hide_index=True)
+
+                st.markdown("---")
+                st.markdown("#### 🔄 किसी यूज़र का पासवर्ड रीसेट करें")
+                pu_options_map = {
+                    f"{row['username']} — {row['दायरा']}": row['id']
+                    for _, row in df_portal_users.iterrows()
+                }
+                pu_selected_label = st.selectbox(
+                    "यूज़र चुनें", ["-- चयन करें --"] + list(pu_options_map.keys()),
+                    key="hq_pu_reset_select_v1"
+                )
+                if pu_selected_label != "-- चयन करें --":
+                    if st.button("🔑 नया अस्थायी पासवर्ड जनरेट करें", type="primary", use_container_width=True, key="hq_pu_reset_btn_v1"):
+                        target_user_id = pu_options_map[pu_selected_label]
+                        temp_password = secrets.token_hex(4)  # 8 अंकों/अक्षरों का अस्थायी पासवर्ड
+                        conn_reset = get_db_connection()
+                        if conn_reset is not None:
+                            try:
+                                cursor_reset = conn_reset.cursor()
+                                new_hash = bcrypt.hashpw(temp_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+                                cursor_reset.execute("""
+                                    UPDATE portal_users
+                                    SET password_hash = %s, must_change_password = TRUE, last_password_change = NOW()
+                                    WHERE id = %s
+                                """, (new_hash, target_user_id))
+                                conn_reset.commit()
+                                cursor_reset.close()
+                                conn_reset.close()
+                                st.success(
+                                    f"🎉 '{pu_selected_label}' के लिए नया अस्थायी पासवर्ड बन गया: "
+                                    f"**`{temp_password}`**"
+                                )
+                                st.warning(
+                                    "⚠️ यह पासवर्ड अभी नोट कर लें — दोबारा नहीं दिखेगा। यूज़र इसी पासवर्ड से "
+                                    "लॉगिन करके अगली बार अपना नया पासवर्ड खुद सेट कर सकेगा।"
+                                )
+                            except Exception as e_reset:
+                                st.error(f"पासवर्ड रीसेट त्रुटि: {e_reset}")
+                                if conn_reset.is_connected():
+                                    conn_reset.close()
 
        # --- HQ Tab 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थान अनुरोध प्रबन्धन ---
         elif hq_selected_nav == "tab5":
@@ -2937,7 +3068,7 @@ else:
  
         thana_nav_options = [
             ("tab7", "📊 आज की ड्यूटी स्थिति (लाइव)"),
-            ("tab1", "✍️ दैनिक ड्यूटी फीडिंग (सामान्य + विशेष)"),
+            ("tab1", "✍️ मैनुअल /विशेष ड्यूटी फीडिंग"),
             ("tab2", "🤖 स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन"),
             ("tab3", "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें"),
             ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
@@ -5017,10 +5148,18 @@ else:
             st.markdown("---")
             st.markdown("##### ➕ नई नामित ड्यूटी प्रकार जोड़ें (ऊपर वाले ड्रॉपडाउन में जुड़ेगी)")
             st.caption("यहाँ जो नाम जोड़ेंगे, वह ऊपर 'नामित ड्यूटी प्रकार' ड्रॉपडाउन में आ जाएगा। फिर उस प्रकार में जितने कर्मी चाहें, कर्मी जोड़ते/एडिट करते समय असाइन कर दें।")
+
+            # ✅ FIX: सिर्फ session_state.pop() से Streamlit में हमेशा भरोसे से टेक्स्ट-बॉक्स
+            # खाली नहीं होता — इसलिए बाकी फॉर्म्स (multiselect_key_counter) जैसा ही
+            # counter-आधारित dynamic-key तरीका अपनाया, जो पक्का काम करता है।
+            if 'ddt_input_key_counter' not in st.session_state:
+                st.session_state.ddt_input_key_counter = 0
+
             ddt_col_input, ddt_col_btn = st.columns([3, 1])
             with ddt_col_input:
                 new_designated_type_name = st.text_input(
-                    "नए नामित ड्यूटी प्रकार का नाम", placeholder="उदा०: गश्त ड्यूटी, कोर्ट ड्यूटी", key="txt_new_designated_type_v1"
+                    "नए नामित ड्यूटी प्रकार का नाम", placeholder="उदा०: गश्त ड्यूटी, कोर्ट ड्यूटी",
+                    key=f"txt_new_designated_type_{st.session_state.ddt_input_key_counter}"
                 )
             with ddt_col_btn:
                 st.write("")
@@ -5043,7 +5182,9 @@ else:
                                 conn_ddt_add.commit()
                                 if cursor_ddt_add.rowcount > 0:
                                     st.success(f"🎉 '{new_designated_type_name.strip()}' सफलतापूर्वक जोड़ा गया! अब यह ऊपर के ड्रॉपडाउन में उपलब्ध है।")
-                                    st.session_state.pop('txt_new_designated_type_v1', None)
+                                    # ✅ FIX: counter बढ़ाने से अगली बार टेक्स्ट-बॉक्स की key बदल
+                                    # जाती है, जिससे वह हमेशा खाली दिखती है (pop() से ज़्यादा भरोसेमंद)
+                                    st.session_state.ddt_input_key_counter += 1
                                     time.sleep(1.5)
                                     st.rerun()
                                 else:
@@ -5053,6 +5194,82 @@ else:
                             finally:
                                 cursor_ddt_add.close()
                                 conn_ddt_add.close()
+
+            # =====================================================================
+            # ✅ नई सुविधा: ग़लत/अनावश्यक नामित ड्यूटी प्रकार हटाने का विकल्प —
+            # सिर्फ इस थाने के कस्टम प्रकार हटाए जा सकते हैं (स्थायी 2 — "कार्यालय
+            # ड्यूटी"/"अन्य ड्यूटी" — कभी नहीं हटाई जा सकतीं, वे हार्डकोडेड हैं)।
+            # =====================================================================
+            with st.expander("🗑️ ग़लत/अनावश्यक नामित ड्यूटी प्रकार हटाएं", expanded=False):
+                conn_ddt_list = get_db_connection()
+                thana_custom_ddt_list = []
+                if conn_ddt_list is not None:
+                    try:
+                        cursor_ddt_list = conn_ddt_list.cursor()
+                        cursor_ddt_list.execute("SET NAMES utf8mb4;")
+                        cursor_ddt_list.execute(
+                            "SELECT duty_type_name FROM thana_designated_duty_types WHERE thana_name = %s ORDER BY duty_type_name ASC",
+                            [assigned_thana]
+                        )
+                        thana_custom_ddt_list = [row[0] for row in cursor_ddt_list.fetchall()]
+                        cursor_ddt_list.close()
+                        conn_ddt_list.close()
+                    except Exception as e_ddt_list:
+                        st.error(f"सूची लोड त्रुटि: {e_ddt_list}")
+                        if conn_ddt_list.is_connected():
+                            conn_ddt_list.close()
+
+                if not thana_custom_ddt_list:
+                    st.info("ℹ️ इस थाने का कोई कस्टम नामित ड्यूटी प्रकार अभी तक जोड़ा नहीं गया है (सिर्फ स्थायी 'कार्यालय ड्यूटी'/'अन्य ड्यूटी' उपलब्ध हैं, जो हटाई नहीं जा सकतीं)।")
+                else:
+                    st.caption("नीचे जिन प्रकारों को हटाना है, उन्हें टिक करें — ध्यान रहे, जिन कर्मियों को यह प्रकार पहले से नामित है, उनका 'ड्यूटी का स्थान' अपने-आप खाली (लागू नहीं) हो जाएगा।")
+                    ddt_to_delete = st.multiselect(
+                        "हटाने हेतु नामित ड्यूटी प्रकार चुनें",
+                        thana_custom_ddt_list,
+                        key="ddt_delete_multiselect_v1"
+                    )
+                    if ddt_to_delete:
+                        st.warning(f"⚠️ चयनित {len(ddt_to_delete)} प्रकार स्थायी रूप से हटेंगे: {', '.join(ddt_to_delete)}")
+                        confirm_ddt_delete = st.checkbox(
+                            "✅ मैं पुष्टि करता/करती हूँ कि उपरोक्त प्रकार हटाने हैं, तथा जिन कर्मियों को यह नामित थे उनका नामांकन हट जाएगा।",
+                            key="ddt_delete_confirm_v1"
+                        )
+                        if confirm_ddt_delete:
+                            if st.button("🗑️ चयनित नामित ड्यूटी प्रकार हटाएं", type="primary", use_container_width=True, key="btn_ddt_delete_v1"):
+                                conn_ddt_del = get_db_connection()
+                                if conn_ddt_del is not None:
+                                    try:
+                                        cursor_ddt_del = conn_ddt_del.cursor()
+                                        cursor_ddt_del.execute("SET NAMES utf8mb4;")
+                                        format_strings_ddt = ','.join(['%s'] * len(ddt_to_delete))
+
+                                        # ✅ पहले उन प्रकारों को नामित सभी कर्मियों का designated_duty_type खाली करें
+                                        cursor_ddt_del.execute(
+                                            f"UPDATE employees SET designated_duty_type = NULL WHERE Thana = %s AND designated_duty_type IN ({format_strings_ddt})",
+                                            [assigned_thana] + ddt_to_delete
+                                        )
+                                        affected_emp_count = cursor_ddt_del.rowcount
+
+                                        cursor_ddt_del.execute(
+                                            f"DELETE FROM thana_designated_duty_types WHERE thana_name = %s AND duty_type_name IN ({format_strings_ddt})",
+                                            [assigned_thana] + ddt_to_delete
+                                        )
+                                        deleted_ddt_count = cursor_ddt_del.rowcount
+
+                                        conn_ddt_del.commit()
+                                        cursor_ddt_del.close()
+                                        conn_ddt_del.close()
+
+                                        st.success(
+                                            f"🎉 {deleted_ddt_count} नामित ड्यूटी प्रकार हटा दिए गए। "
+                                            f"({affected_emp_count} कर्मियों का नामांकन खाली किया गया।)"
+                                        )
+                                        time.sleep(1.5)
+                                        st.rerun()
+                                    except Exception as e_ddt_del:
+                                        st.error(f"हटाने में त्रुटि: {e_ddt_del}")
+                                        if conn_ddt_del.is_connected():
+                                            conn_ddt_del.close()
 
             # ✅ नई सुविधा: थाना स्तर से एक साथ (Excel) कई कर्मियों का विवरण अपलोड करें
             st.markdown("---")
@@ -6056,6 +6273,7 @@ else:
                     st.caption("इस दिनांक को कोई कर्मी शेष नहीं है।")
 
             # ✅ नई सुविधा: समरी Excel में डाउनलोड करना
+            # ✅ नई सुविधा: समरी Excel में डाउनलोड करना
             st.markdown("---")
             try:
                 import io as _io_th_summary
@@ -6066,7 +6284,7 @@ else:
                     df_th_remaining_summary.to_excel(writer, sheet_name='शेष उपलब्ध (पदवार)', index=False)
                 summary_excel_buf.seek(0)
                 st.download_button(
-                    label="⬇️ समरी विवरण Excel में डाउनलोड करें",
+                    label="⬇️ समरी Excel में डाउनलोड करें",
                     data=summary_excel_buf,
                     file_name=f"duty_summary_{assigned_thana}_{th_view_date.strftime('%Y%m%d')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -6075,8 +6293,6 @@ else:
                 )
             except Exception:
                 pass
-
-            st.markdown("---")
 
             try:
                 conn_top = get_db_connection()
@@ -6401,6 +6617,23 @@ else:
                         })
                         df_wo_today_display.insert(0, 'क्रम सं.', range(1, len(df_wo_today_display) + 1))
                         st.dataframe(df_wo_today_display, use_container_width=True, hide_index=True)
+                        df_wo_today_display.insert(0, 'क्रम सं.', range(1, len(df_wo_today_display) + 1))
+                        # ✅ नई सुविधा: "साप्ताहिक अवकाश दिनांक" कॉलम को हरे रंग में हाइलाइट
+                        # करना — ताकि उस ख़ास तारीख़ पर तुरंत ध्यान जाए।
+                        def _highlight_wo_date_col(df_wo_style):
+                            styles = pd.DataFrame('', index=df_wo_style.index, columns=df_wo_style.columns)
+                            if 'साप्ताहिक अवकाश दिनांक' in df_wo_style.columns:
+                                styles['साप्ताहिक अवकाश दिनांक'] = 'background-color:#A5D6A7; font-weight:bold; color:#1B5E20;'
+                            return styles
+                        styled_wo_today = df_wo_today_display.style.apply(_highlight_wo_date_col, axis=None)
+                        try:
+                            styled_wo_today = styled_wo_today.hide(axis="index")
+                        except Exception:
+                            try:
+                                styled_wo_today = styled_wo_today.hide_index()
+                            except Exception:
+                                pass
+                        st.dataframe(styled_wo_today, use_container_width=True)
                     else:
                         st.info("ℹ️ इस दिनांक को किसी भी कर्मी का साप्ताहिक अवकाश निर्धारित नहीं है।")
 
@@ -6417,6 +6650,17 @@ else:
                         })
                         df_wo_upcoming_display.insert(0, 'क्रम सं.', range(1, len(df_wo_upcoming_display) + 1))
                         st.dataframe(df_wo_upcoming_display, use_container_width=True, hide_index=True)
+                        df_wo_upcoming_display.insert(0, 'क्रम सं.', range(1, len(df_wo_upcoming_display) + 1))
+                        # ✅ नई सुविधा: यहाँ भी "साप्ताहिक अवकाश दिनांक" कॉलम हरे रंग में
+                        styled_wo_upcoming = df_wo_upcoming_display.style.apply(_highlight_wo_date_col, axis=None)
+                        try:
+                            styled_wo_upcoming = styled_wo_upcoming.hide(axis="index")
+                        except Exception:
+                            try:
+                                styled_wo_upcoming = styled_wo_upcoming.hide_index()
+                            except Exception:
+                                pass
+                        st.dataframe(styled_wo_upcoming, use_container_width=True)
                     else:
                         st.info("ℹ️ फ़िलहाल कोई आगामी साप्ताहिक अवकाश दर्ज नहीं है।")
                 except Exception as e_wo_view:
