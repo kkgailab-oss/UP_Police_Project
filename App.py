@@ -664,7 +664,61 @@ def check_and_initialize_database():
         if conn and conn.is_connected():
             conn.close()
         return False
+    except Error as e:
+        st.error(f"डेटाबेस इनिशियलाइजेशन में त्रुटि: {e}")
+        if conn and conn.is_connected():
+            conn.close()
+        return False
+
+
+# ✅ नई सुविधा: DB में किसी भी कर्मी के पदनाम में आगे-पीछे लगा छिपा हुआ स्पेस
+# एक बार साफ़ करना — इसी वजह से ऑटो-ड्यूटी में "उप निरीक्षक" जैसे पद मैच नहीं
+# हो पा रहे थे (Excel/इंजन वाली सूची में स्पेस नहीं, DB में स्पेस के साथ सेव था)।
+def fix_designation_whitespace():
+    conn = get_db_connection()
+    if conn is None:
+        return
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SET NAMES utf8mb4;")
+        cursor.execute("UPDATE employees SET designation = TRIM(designation)")
+        conn.commit()
+        cursor.close()
+        conn.close()
+    except Exception:
+        if conn and conn.is_connected():
+            conn.close()
+
+
+# ✅ FIX 2: DB में पुराने "231091828.0" PNO को एक बार fix करें
+def fix_pno_float_format():
+    conn = get_db_connection()
+    if conn is None:
+        return
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SET NAMES utf8mb4;")
+        cursor.execute("""
+            UPDATE duty_allocations
+            SET pno_number = REGEXP_REPLACE(pno_number, '\\.0$', '')
+            WHERE pno_number REGEXP '\\.0$'
+        """)
+        cursor.execute("""
+            UPDATE employees
+            SET pno_number = REGEXP_REPLACE(pno_number, '\\.0$', '')
+            WHERE pno_number REGEXP '\\.0$'
+        """)
+        conn.commit()
+        cursor.close()
+        conn.close()
+    except Exception:
+        if conn and conn.is_connected():
+            conn.close()
  
+check_and_initialize_database()
+fix_pno_float_format()
+fix_designation_whitespace()
+    
 # ✅ FIX 2: DB में पुराने "231091828.0" PNO को एक बार fix करें
 def fix_pno_float_format():
     conn = get_db_connection()
@@ -858,7 +912,7 @@ if not st.session_state.logged_in:
             # ✅ HQ मास्टर हेतु सीधा लॉगिन शॉर्टकट (थाना चयन से बचने के लिए)
             # =====================================================================
             if st.session_state.hq_direct_login:
-                st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>🏛️ मुख्यालय (HQ) लॉगिन</h4>", unsafe_allow_html=True)
+                st.markdown("<h4 style='color:#002147; margin-top:0; text-align:center;'>🏛️ एडमिन (HQ) लॉगिन</h4>", unsafe_allow_html=True)
                 if st.button("🔙 जनपद/सर्किल/थाना चयन पर वापस जाएं", use_container_width=True):
                     st.session_state.hq_direct_login = False
                     st.rerun()
@@ -995,13 +1049,13 @@ if not st.session_state.logged_in:
                                     time.sleep(0.6)
                                     st.rerun()
                 st.markdown("<hr style='margin:10px 0; border-top: 1px dashed #999999;'>", unsafe_allow_html=True)
-                if st.button("🏛️ मुख्यालय (HQ) उपयोगकर्ता हैं? यहाँ क्लिक करें", use_container_width=True, key="hq_shortcut_btn"):
+                if st.button("🏛️ एडमिन लॉगिन", use_container_width=True, key="hq_shortcut_btn"):
                     st.session_state.hq_direct_login = True
                     st.rerun()
                 if st.button("🧭 सर्किल कार्यालय उपयोगकर्ता हैं? यहाँ क्लिक करें", use_container_width=True, key="circle_shortcut_btn"):
                     st.session_state.circle_direct_login = True
                     st.rerun()
-                if st.button("🏢 जनपद HQ / परिक्षेत्र / जोन उपयोगकर्ता हैं? यहाँ क्लिक करें", use_container_width=True, key="hierarchy_shortcut_btn"):
+                if st.button("🏢 जनपद एडमिन / परिक्षेत्र एडमिन / जोन एडमिन उपयोगकर्ता हैं? यहाँ क्लिक करें", use_container_width=True, key="hierarchy_shortcut_btn"):
                     st.session_state.hierarchy_direct_login = True
                     st.rerun()
 # =============================================================================
@@ -1114,7 +1168,7 @@ else:
                     cursor_hq_summary.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
                     hq_summary_custom_pts = set([r[0] for r in cursor_hq_summary.fetchall()])
                     # ✅ FIX: अब emp_name व thana भी साथ लाएँगे (नाम-सूची व थाना-जानकारी दिखाने हेतु)
-                    q_hq_all = "SELECT emp_name, rank_name, duty_details, thana FROM duty_allocations WHERE duty_date = %s"
+                    q_hq_all = "SELECT emp_name, pno_number, rank_name, duty_details, thana FROM duty_allocations WHERE duty_date = %s"
                     df_hq_all = pd.read_sql(q_hq_all, conn_hq_summary, params=[hq_summary_view_date])
 
                     cursor_hq_summary.execute("SELECT pno_number, emp_name, designation FROM employees")
@@ -1191,8 +1245,12 @@ else:
                         "पद", ["-- पद चुनें --"] + hq_busy_ranks, key="hq_summary_busy_rank_select"
                     )
                     if hq_selected_busy_rank != "-- पद चुनें --":
-                        df_names_busy_hq = df_hq_all[df_hq_all['rank_name'] == hq_selected_busy_rank][['emp_name', 'thana']]
-                        df_names_busy_hq.columns = ['नाम', 'थाना']
+                        df_names_busy_hq = df_hq_all[df_hq_all['rank_name'] == hq_selected_busy_rank][
+                            ['emp_name', 'pno_number', 'thana']
+                        ].reset_index(drop=True)
+                        df_names_busy_hq.columns = ['नाम', 'PNO', 'थाना']
+                        df_names_busy_hq['PNO'] = df_names_busy_hq['PNO'].apply(norm_pno)
+                        df_names_busy_hq.insert(0, 'क्रम सं.', range(1, len(df_names_busy_hq) + 1))
                         st.success(f"✅ कुल {len(df_names_busy_hq)} कर्मी:")
                         st.dataframe(df_names_busy_hq, hide_index=True, use_container_width=True)
                 else:
@@ -1862,6 +1920,8 @@ else:
                         cursor.execute("SET NAMES utf8mb4;")
                         q_all_th_emp = "SELECT pno_number, emp_name, designation FROM employees WHERE TRIM(Thana) = TRIM(%s)"
                         df_all_th_emp = pd.read_sql(q_all_th_emp, conn, params=[hq_auto_thana])
+                        if not df_all_th_emp.empty:
+                            df_all_th_emp['designation'] = df_all_th_emp['designation'].astype(str).str.strip()
                         q_busy_emp = "SELECT pno_number, duty_details, thana FROM duty_allocations WHERE duty_date = %s"
                         df_busy_emp = pd.read_sql(q_busy_emp, conn, params=[hq_auto_date])
                         conn.close()
@@ -4698,6 +4758,9 @@ else:
                         "SELECT pno_number, emp_name, designation, designated_duty_type, shift_type FROM employees WHERE Thana = %s ORDER BY emp_name ASC",
                         conn_nafri, params=[assigned_thana]
                     )
+                    # ✅ FIX: पदनाम में कोई छिपा स्पेस हो (पुराना डेटा) तो भी मैच हो जाए
+                    if not df_l_all.empty:
+                        df_l_all['designation'] = df_l_all['designation'].astype(str).str.strip()
                     df_l_busy = pd.read_sql(
                         """SELECT pno_number, emp_name, rank_name, duty_details, leave_from, leave_to
                            FROM duty_allocations WHERE duty_date = %s AND thana = %s""",
@@ -5050,7 +5113,7 @@ else:
             dynamic_designated_full_options = ["-- लागू नहीं (सामान्य ड्यूटी हेतु) --"] + dynamic_designated_options
  
             DESIGNATION_LIST = [
-                "थाना प्रभारी","निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक","चौकी प्रभारी",
+                "थाना प्रभारी","निरीक्षक","प्रभारी निरीक्षक", "वरिष्ठ उप निरीक्षक", "उप निरीक्षक", "महिला उप निरीक्षक","चौकी प्रभारी",
                 "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी",
                 "आरक्षी", "महिला आरक्षी","महिला मुख्य आरक्षी",
                 "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल", "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -5663,7 +5726,7 @@ else:
                 with dm_c2:
                     dm_duty_source = st.selectbox(
                         "ड्यूटी स्रोत चुनें",
-                        ["-- चयन करें --", "✋ मैनुअल ड्यूटी", "🤖 ऑटो ड्यूटी"],
+                        ["-- चयन करें --", "✋ मैनुअल ड्यूटी", "🤖 ऑटो ड्यूटी", "⭐ विशेष ड्यूटी", "🏖️ अवकाश"],
                         key="dm_duty_source_v1"
                     )
 
@@ -5692,40 +5755,40 @@ else:
                             if df_dm_duties.empty:
                                 st.warning(f"⚠️ दिनांक {dm_target_date.strftime('%d-%m-%Y')} को {assigned_thana} में कोई ड्यूटी दर्ज नहीं है।")
                             else:
-                                # ✅ FIX: पहले सिर्फ custom-point-नाम/keyword से मैनुअल-बनाम-ऑटो तय
-                                # होता था, जिससे Excel वाली ऑटो-ड्यूटी कभी "ऑटो" में नहीं दिखती थी
-                                # और संतरी जैसी विशेष ड्यूटी ग़लती से "मैनुअल" में आ जाती थी। अब बाकी
-                                # पूरे सिस्टम जैसी ही मानक categorize_duty_detail() जाँच, साथ ही अब
-                                # तीसरा विकल्प "⭐ विशेष ड्यूटी" भी अलग से पहचाना जाता है।
+                                # ✅ FIX: अब सभी 4 श्रेणी (मैनुअल/ऑटो/विशेष/अवकाश) categorize_duty_detail()
+                                # से पहचानी जाती हैं — यानी जो भी ड्यूटी/अवकाश उस दिन लगी हो, उस पर
+                                # संशोधन-अनुरोध बन सकेगा, कोई श्रेणी बाहर नहीं छूटेगी।
                                 dm_common_keywords = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
                                 manual_dm_rows = []
                                 auto_dm_rows = []
                                 special_dm_rows = []
+                                leave_dm_rows = []
                                 for _, row in df_dm_duties.iterrows():
                                     d_category = categorize_duty_detail(
                                         row['duty_details'], thana_custom_pts_dm, dm_common_keywords
                                     )
                                     if d_category == "ऑटो-ड्यूटी":
                                         auto_dm_rows.append(row)
-                                    elif d_category == "मैनुअल ड्यूटी":
-                                        manual_dm_rows.append(row)
                                     elif d_category == "विशेष ड्यूटी":
                                         special_dm_rows.append(row)
-                                    # ✅ "अवकाश" श्रेणी अब भी इस अनुरोध टूल के दायरे से बाहर है —
-                                    # अवकाश रद्द/संशोधित करने के लिए मैनुअल फीडिंग टैब से दोबारा
-                                    # सही एंट्री करें।
+                                    elif d_category == "अवकाश":
+                                        leave_dm_rows.append(row)
+                                    else:
+                                        manual_dm_rows.append(row)
 
                                 target_rows = (
                                     manual_dm_rows if dm_duty_source == "✋ मैनुअल ड्यूटी"
                                     else auto_dm_rows if dm_duty_source == "🤖 ऑटो ड्यूटी"
-                                    else special_dm_rows
+                                    else special_dm_rows if dm_duty_source == "⭐ विशेष ड्यूटी"
+                                    else leave_dm_rows
                                 )
 
                                 if not target_rows:
                                     _dm_src_label_msg = (
                                         'मैनुअल' if dm_duty_source == '✋ मैनुअल ड्यूटी'
                                         else 'ऑटो' if dm_duty_source == '🤖 ऑटो ड्यूटी'
-                                        else 'विशेष'
+                                        else 'विशेष' if dm_duty_source == '⭐ विशेष ड्यूटी'
+                                        else 'अवकाश'
                                     )
                                     st.info(
                                         f"ℹ️ चयनित तिथि को {_dm_src_label_msg} "
@@ -5915,7 +5978,7 @@ else:
                                                             """
                                                             cursor_sub.execute(q_ins_req, [
                                                                 req_type_val,
-                                                                "manual" if dm_duty_source == "✋ मैनुअल ड्यूटी" else "auto",
+                                                                "manual" if dm_duty_source == "✋ मैनुअल ड्यूटी" else ("auto" if dm_duty_source == "🤖 ऑटो ड्यूटी" else ("special" if dm_duty_source == "⭐ विशेष ड्यूटी" else "leave")),
                                                                 dm_target_date, pno_c_ins, sel_row['emp_name'], sel_row['rank_name'], assigned_thana,
                                                                 sel_row['duty_details'],
                                                                 dm_final_new_point if req_type_val == "संशोधन" else None,
@@ -5971,7 +6034,12 @@ else:
                         else:
                             st.warning(f"⚠️ कुल {len(df_pending_req_th)} अनुरोध समीक्षा हेतु लंबित हैं।")
                             for _, req in df_pending_req_th.iterrows():
-                                duty_src_label = "✋ मैनुअल ड्यूटी" if req['duty_source'] == 'manual' else "🤖 ऑटो ड्यूटी"
+                                duty_src_label = (
+                                    "✋ मैनुअल ड्यूटी" if req['duty_source'] == 'manual'
+                                    else "🤖 ऑटो ड्यूटी" if req['duty_source'] == 'auto'
+                                    else "⭐ विशेष ड्यूटी" if req['duty_source'] == 'special'
+                                    else "🏖️ अवकाश"
+                                )
                                 exp_title = (
                                     f"📌 {req['emp_name']} (PNO: {req['pno_number']}) — "
                                     f"{req['request_type']} — दिनांक: {req['duty_date'].strftime('%d-%m-%Y')}"
