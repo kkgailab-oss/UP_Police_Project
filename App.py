@@ -18,11 +18,14 @@ from special_duty_utils import (
     parse_duty_time_range,
     duty_ranges_overlap,
 )
+import auth_helpers
+print(auth_helpers.__file__)
 from auth_helpers import (
     verify_login, change_user_password, get_district_list,
     get_circle_list, get_thana_list, get_all_thanas_across_districts,
     get_thanas_for_district_hq, get_thanas_for_range_hq, get_thanas_for_zone_hq,
-    get_districts_for_range, get_districts_for_zone
+    get_districts_for_range, get_districts_for_zone,
+    get_ranges_for_zone, is_range_functional
 )
  
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -116,6 +119,225 @@ def render_colorful_summary_box(title_left, df_left, empty_msg_left, title_right
             f"<div style='border:3px solid #002147; padding:8px; background:#fff; overflow-x:auto;'>{styled_right.to_html()}</div>",
             unsafe_allow_html=True
         )
+
+# ✅ नई सुविधा: स्क्रीनशॉट प्रारूप अनुसार एकीकृत ड्यूटी सारांश तालिका —
+# क्र0सं0 | कर्मी विवरण | <हर पद का कॉलम> — 4 पंक्तियाँ:
+# कुल उपलब्ध कर्मी / ड्यूटी में लगे / अवकाश पर गये / शेष कर्मी
+RANK_DISPLAY_ORDER = [
+    "निरीक्षक", "उप निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+    "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "महिला मुख्य आरक्षी",
+    "आरक्षी", "महिला आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
+    "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
+    "पी0आर0डी0", "होमगार्ड", "चौकीदार", "अन्य"
+]
+
+def _ordered_ranks(rank_set):
+    ordered = [r for r in RANK_DISPLAY_ORDER if r in rank_set]
+    remaining = sorted([r for r in rank_set if r not in RANK_DISPLAY_ORDER])
+    return ordered + remaining
+
+def render_unified_duty_summary_table(header_title, df_busy, rank_col_busy,
+                                       df_all_emp, rank_col_emp,
+                                       df_available_emp, rank_col_avail):
+    """
+    df_busy: 'श्रेणी' कॉलम सहित ड्यूटी में लगे कर्मियों का DataFrame (rank कॉलम नाम rank_col_busy)
+    df_all_emp: थाने के समस्त पंजीकृत कर्मी (rank कॉलम नाम rank_col_emp)
+    df_available_emp: शेष/उपलब्ध कर्मी (rank कॉलम नाम rank_col_avail)
+    """
+    total_by_rank = (
+        df_all_emp[rank_col_emp].value_counts().to_dict()
+        if df_all_emp is not None and not df_all_emp.empty else {}
+    )
+    avail_by_rank = (
+        df_available_emp[rank_col_avail].value_counts().to_dict()
+        if df_available_emp is not None and not df_available_emp.empty else {}
+    )
+    duty_by_rank, leave_by_rank = {}, {}
+    if df_busy is not None and not df_busy.empty and 'श्रेणी' in df_busy.columns:
+        leave_sub = df_busy[df_busy['श्रेणी'] == 'अवकाश']
+        duty_sub = df_busy[df_busy['श्रेणी'] != 'अवकाश']
+        leave_by_rank = leave_sub[rank_col_busy].value_counts().to_dict()
+        duty_by_rank = duty_sub[rank_col_busy].value_counts().to_dict()
+
+    ranks_final = _ordered_ranks(
+        set(total_by_rank) | set(duty_by_rank) | set(leave_by_rank) | set(avail_by_rank)
+    )
+
+    labels = ["कुल उपलब्ध कर्मी", "ड्यूटी में लगे कर्मियों का विवरण",
+              "अवकाश पर गये कर्मियों का विवरण", "शेष कर्मियों का विवरण"]
+    sources = [total_by_rank, duty_by_rank, leave_by_rank, avail_by_rank]
+
+    rows_data = []
+    for idx, (label, src) in enumerate(zip(labels, sources), start=1):
+        row = {"क्र0सं0": idx, "कर्मी विवरण": label}
+        for rk in ranks_final:
+            row[rk] = int(src.get(rk, 0))
+        rows_data.append(row)
+
+    df_unified = pd.DataFrame(rows_data)[["क्र0सं0", "कर्मी विवरण"] + ranks_final]
+
+    st.markdown(f"""
+        <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
+                    padding:10px 12px; border-radius:8px 8px 0 0; font-weight:bold; font-size:16px;
+                    border:2px solid #002147; border-bottom:none; text-align:center;">
+            {header_title}
+        </div>
+    """, unsafe_allow_html=True)
+
+    if not ranks_final:
+        st.info("💡 इस दिनांक/चयन के लिए कोई कर्मी डेटा नहीं मिला।")
+        return
+
+    styled_unified = style_summary_crosstab(
+        df_unified.set_index("क्र0सं0"), header_bg="#5B84B1", header_text="#FFFFFF"
+    )
+    st.markdown(
+        f"<div style='border:2px solid #002147; padding:8px; background:#fff; overflow-x:auto;'>{styled_unified.to_html()}</div>",
+        unsafe_allow_html=True
+    )
+
+# ✅ नई सुविधा: चयनित तिथि को किन थानों ने ऑनलाइन ड्यूटी दर्ज की और किन्होंने नहीं —
+# समरी बॉक्स के नीचे यह दिखाया जाएगा, हर बार डेटाबेस से लाइव जाँच होगी।
+def get_thana_submission_status(thana_list, target_date):
+    """
+    दिए गए थाना-सूची में से बताता है कि किन थानों ने चयनित तिथि को कम से कम
+    एक ड्यूटी रिकॉर्ड (मैनुअल/ऑटो/विशेष/अवकाश) दर्ज किया है और किन्होंने नहीं।
+    रिटर्न: (submitted_sorted_list, not_submitted_sorted_list)
+    """
+    if not thana_list:
+        return [], []
+    submitted_set = set()
+    conn_sub_chk = get_db_connection()
+    if conn_sub_chk is not None:
+        try:
+            cursor_sub_chk = conn_sub_chk.cursor()
+            cursor_sub_chk.execute("SET NAMES utf8mb4;")
+            format_strings_sub = ','.join(['%s'] * len(thana_list))
+            cursor_sub_chk.execute(
+                f"SELECT DISTINCT thana FROM duty_allocations WHERE duty_date = %s AND thana IN ({format_strings_sub})",
+                [target_date] + thana_list
+            )
+            submitted_set = set(row[0] for row in cursor_sub_chk.fetchall())
+            cursor_sub_chk.close()
+        except Exception:
+            pass
+        finally:
+            conn_sub_chk.close()
+    submitted_list = sorted([t for t in thana_list if t in submitted_set])
+    not_submitted_list = sorted([t for t in thana_list if t not in submitted_set])
+    return submitted_list, not_submitted_list
+
+
+def render_thana_submission_status(thana_list, target_date):
+    submitted_list, not_submitted_list = get_thana_submission_status(thana_list, target_date)
+    st.markdown(f"""
+        <div style="background:#E8F5E9; border:2px solid #2E7D32; border-radius:8px;
+                    padding:10px 14px; margin-top:10px; color:#000000;">
+            <b>✅ आज ({target_date.strftime('%d-%m-%Y')}) ऑनलाइन ड्यूटी लगाने वाले थाने ({len(submitted_list)}):</b>
+            {', '.join(submitted_list) if submitted_list else '— कोई नहीं —'}
+        </div>
+        <div style="background:#FFEBEE; border:2px solid #C62828; border-radius:8px;
+                    padding:10px 14px; margin-top:8px; color:#000000;">
+            <b>🔴 आज ({target_date.strftime('%d-%m-%Y')}) ऑनलाइन ड्यूटी ना लगाने वाले थाने ({len(not_submitted_list)}):</b>
+            {', '.join(not_submitted_list) if not_submitted_list else '— कोई नहीं —'}
+        </div>
+    """, unsafe_allow_html=True)
+
+# ✅ नई सुविधा: जोन/रेंज/जनपद के किसी भी दायरे (scope) के लिए साझा (reusable)
+# लाइव ड्यूटी सारांश — दिनांक चुनें, रिफ्रेश बटन दबाएं (या dropdown बदलें) तो
+# तुरंत ताज़ा DB डेटा दिखेगा — कोई caching नहीं होने से यह हमेशा live रहेगा।
+def render_hierarchy_live_summary(scope_label, thana_list, widget_key_prefix):
+    if not thana_list:
+        st.info(f"ℹ️ {scope_label} में अभी कोई थाना नहीं मिला।")
+        return
+
+    top_col1, top_col2 = st.columns([3, 1])
+    with top_col1:
+        view_date = st.date_input(
+            f"📅 दिनांक चुनें — {scope_label}", date.today(), key=f"{widget_key_prefix}_date"
+        )
+    with top_col2:
+        st.write("")
+        st.write("")
+        if st.button("🔄 रिफ्रेश करें", key=f"{widget_key_prefix}_refresh", use_container_width=True):
+            st.rerun()
+
+    conn_h2 = get_db_connection()
+    if conn_h2 is None:
+        return
+    try:
+        format_strings_h2 = ','.join(['%s'] * len(thana_list))
+        cursor_h2 = conn_h2.cursor()
+        cursor_h2.execute("SET NAMES utf8mb4;")
+
+        q_busy_h2 = f"""
+            SELECT rank_name, duty_details FROM duty_allocations
+            WHERE duty_date = %s AND thana IN ({format_strings_h2})
+        """
+        df_busy_h2 = pd.read_sql(q_busy_h2, conn_h2, params=[view_date] + thana_list)
+
+        cursor_h2.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
+        custom_pts_h2 = set([r[0] for r in cursor_h2.fetchall()])
+        if not df_busy_h2.empty:
+            kw_h2 = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+            df_busy_h2['श्रेणी'] = df_busy_h2['duty_details'].apply(
+                lambda x: categorize_duty_detail(x, custom_pts_h2, kw_h2)
+            )
+
+        q_emp_h2 = f"SELECT pno_number, emp_name, designation FROM employees WHERE Thana IN ({format_strings_h2})"
+        df_emp_h2 = pd.read_sql(q_emp_h2, conn_h2, params=thana_list)
+
+        yesterday_h2 = view_date - dt_module.timedelta(days=1)
+        q_all_busy_h2 = f"""
+            SELECT pno_number, duty_details, duty_date FROM duty_allocations
+            WHERE thana IN ({format_strings_h2}) AND (
+                duty_date IN (%s, %s)
+                OR (leave_from IS NOT NULL AND leave_to IS NOT NULL AND leave_from <= %s AND leave_to >= %s)
+            )
+        """
+        cursor_h2.execute(q_all_busy_h2, thana_list + [view_date, yesterday_h2, view_date, view_date])
+        import re as _re_h2
+        busy_pnos_h2 = set()
+        for r_pno_h2, r_details_h2, r_date_h2 in cursor_h2.fetchall():
+            end_dt_h2 = None
+            full_m_h2 = _re_h2.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_h2 or "")
+            if full_m_h2:
+                last_d_h2, last_t_h2 = full_m_h2[-1]
+                try:
+                    end_dt_h2 = datetime.strptime(f"{last_d_h2} {last_t_h2}", "%d-%m-%Y %H:%M")
+                except Exception:
+                    end_dt_h2 = None
+            else:
+                time_only_h2 = _re_h2.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details_h2 or "")
+                r_date_only_h2 = r_date_h2.date() if isinstance(r_date_h2, datetime) else r_date_h2
+                if time_only_h2 and r_date_only_h2:
+                    last_h_h2, last_m_h2 = time_only_h2[-1]
+                    try:
+                        end_dt_h2 = datetime.combine(r_date_only_h2, dt_module.time(int(last_h_h2), int(last_m_h2)))
+                    except Exception:
+                        end_dt_h2 = None
+            if end_dt_h2 is not None and end_dt_h2 < datetime.now():
+                continue
+            busy_pnos_h2.add(norm_pno(r_pno_h2))
+
+        cursor_h2.close()
+        conn_h2.close()
+
+        df_emp_h2['pno_clean'] = df_emp_h2['pno_number'].apply(norm_pno)
+        df_avail_h2 = df_emp_h2[~df_emp_h2['pno_clean'].isin(busy_pnos_h2)]
+
+        st.caption(f"🕒 अंतिम अपडेट: {datetime.now().strftime('%d-%m-%Y %H:%M:%S')}")
+        render_unified_duty_summary_table(
+            header_title=f"📊 {scope_label} — ड्यूटी सारांश दिनांक {view_date.strftime('%d-%m-%Y')}",
+            df_busy=df_busy_h2, rank_col_busy='rank_name',
+            df_all_emp=df_emp_h2, rank_col_emp='designation',
+            df_available_emp=df_avail_h2, rank_col_avail='designation'
+        )
+        render_thana_submission_status(thana_list, view_date)
+    except Exception as e_h2:
+        st.error(f"डेटाबेस त्रुटि: {str(e_h2)}")
+        if conn_h2.is_connected():
+            conn_h2.close()
 
 # ✅ FIX: यह फंक्शन पहले गलती से norm_pno के अंदर (अप्रयुक्त/टूटा हुआ) था — अब सही जगह पर,
 # ☰ एक्सपैंड/कोलैप्स बटन सहित। यही फंक्शन HQ व थाना दोनों के टैब मेनू बनाएगा।
@@ -1224,13 +1446,14 @@ else:
                             margins=True, margins_name='कुल'
                         )
 
-                    render_colorful_summary_box(
-                        title_left=f"दिनांक {hq_summary_view_date.strftime('%d-%m-%Y')} की ड्यूटी में लगे कर्मियों की समरी / विवरण",
-                        df_left=df_hq_crosstab,
-                        empty_msg_left="💡 इस दिनांक के लिए जनपद में अभी कोई ड्यूटी दर्ज नहीं हुई है।",
-                        title_right=f"शेष बचे कर्मियों का विवरण दिनांक {hq_summary_view_date.strftime('%d-%m-%Y')}",
-                        df_right=df_hq_remaining_summary
+                    st.caption(f"🕒 अंतिम अपडेट: {datetime.now().strftime('%d-%m-%Y %H:%M:%S')}")
+                    render_unified_duty_summary_table(
+                        header_title=f"📊 जनपद बलरामपुर — ड्यूटी सारांश दिनांक {hq_summary_view_date.strftime('%d-%m-%Y')}",
+                        df_busy=df_hq_all, rank_col_busy='rank_name',
+                        df_all_emp=df_hq_rem_emp, rank_col_emp='designation',
+                        df_available_emp=df_hq_rem_available, rank_col_avail='designation'
                     )
+                    render_thana_submission_status(THANA_LIST, hq_summary_view_date)
             except Exception:
                 pass
 
@@ -2472,9 +2695,83 @@ else:
                             if conn_hist.is_connected(): conn_hist.close()
 
     # =========================================================================
-    # ✅ नई सुविधा: जनपद HQ / परिक्षेत्र / जोन — व्यू-ओनली डैशबोर्ड
+    # ✅ नई सुविधा: जोन (zone_hq) — रेंज → जनपद → थाना चरणबद्ध व्यू-ओनली डैशबोर्ड
     # =========================================================================
-    elif st.session_state.get("hierarchy_role") in ("district_hq", "range_hq", "zone_hq"):
+    elif st.session_state.get("hierarchy_role") == "zone_hq":
+        h_zone_name = st.session_state.hierarchy_scope_name
+        st.markdown(
+            f"<h2 style='color:#002147; margin-top:0;'>🌐 जोन कार्यालय (व्यू-ओनली) — {h_zone_name}</h2>",
+            unsafe_allow_html=True
+        )
+        st.info("ℹ️ यह सिर्फ देखने (व्यू-ओनली) के लिए है — यहाँ से कोई ड्यूटी लगाई/बदली/डिलीट नहीं की जा सकती।")
+
+        zone_ranges_info = get_ranges_for_zone(h_zone_name)
+        if not zone_ranges_info:
+            st.warning("⚠️ इस जोन में अभी कोई परिक्षेत्र (रेंज) नहीं जोड़ी गई है।")
+        else:
+            zone_range_options = ["सभी रेंज"] + [r["range_name"] for r in zone_ranges_info]
+            zone_selected_range = st.selectbox(
+                "🧭 कृपया रेंज चुनें (डिफ़ॉल्ट: सभी रेंज)", zone_range_options, key="zone_hq_range_select"
+            )
+
+            # ---- केस 1: "सभी रेंज" — लॉगिन के बाद डिफ़ॉल्ट रूप से सभी रेंज का डाटा ----
+            if zone_selected_range == "सभी रेंज":
+                for r_info in zone_ranges_info:
+                    r_name = r_info["range_name"]
+                    st.markdown(f"""
+                        <div style="background:#002147; color:#FFD700; padding:8px 14px;
+                                    border-radius:8px; font-weight:bold; margin-top:16px;">
+                            🧭 परिक्षेत्र: {r_name}
+                        </div>
+                    """, unsafe_allow_html=True)
+                    if not is_range_functional(r_name):
+                        st.warning(f"⚠️ '{r_name}' परिक्षेत्र का डेटा-स्ट्रक्चर अभी तैयार नहीं है — फ़िलहाल यह सुविधा लागू नहीं है।")
+                        continue
+                    zone_range_thanas = get_thanas_for_range_hq(r_name)
+                    render_hierarchy_live_summary(
+                        scope_label=f"रेंज: {r_name}", thana_list=zone_range_thanas,
+                        widget_key_prefix=f"zone_all_{r_name}"
+                    )
+
+            # ---- केस 2: कोई एक रेंज चुनी गई ----
+            else:
+                if not is_range_functional(zone_selected_range):
+                    st.error(
+                        f"⚠️ '{zone_selected_range}' परिक्षेत्र हेतु अभी डेटा-स्ट्रक्चर तैयार नहीं किया गया है — "
+                        f"यह सुविधा अभी लागू नहीं है।"
+                    )
+                else:
+                    zone_range_districts = get_districts_for_range(zone_selected_range)
+                    district_options_zone = ["सभी जनपद"] + zone_range_districts
+                    zone_selected_district = st.selectbox(
+                        "🗺️ कृपया जनपद चुनें (डिफ़ॉल्ट: सभी जनपद)", district_options_zone,
+                        key="zone_hq_district_select"
+                    )
+
+                    if zone_selected_district == "सभी जनपद":
+                        zone_scope_thanas = get_thanas_for_range_hq(zone_selected_range)
+                        render_hierarchy_live_summary(
+                            scope_label=f"{zone_selected_range} (सभी जनपद)", thana_list=zone_scope_thanas,
+                            widget_key_prefix="zone_range_all_dist"
+                        )
+                    else:
+                        zone_district_thanas = get_thanas_for_district_hq(zone_selected_district)
+                        thana_options_zone = ["सभी थाने"] + zone_district_thanas
+                        zone_selected_thana = st.selectbox(
+                            "🏢 थाना फ़िल्टर (वैकल्पिक)", thana_options_zone, key="zone_hq_thana_select"
+                        )
+                        target_thanas_zone = (
+                            zone_district_thanas if zone_selected_thana == "सभी थाने" else [zone_selected_thana]
+                        )
+                        render_hierarchy_live_summary(
+                            scope_label=zone_selected_district, thana_list=target_thanas_zone,
+                            widget_key_prefix="zone_district_thana"
+                        )
+
+    # =========================================================================
+    # ✅ नई सुविधा: जनपद HQ / परिक्षेत्र — व्यू-ओनली डैशबोर्ड
+    # =========================================================================
+    elif st.session_state.get("hierarchy_role") in ("district_hq", "range_hq"):
         h_role = st.session_state.hierarchy_role
         h_scope_name = st.session_state.hierarchy_scope_name
         h_role_label = {
@@ -2618,13 +2915,14 @@ else:
                         else:
                             df_h_crosstab = None
 
-                        render_colorful_summary_box(
-                            title_left=f"दिनांक {h_view_date.strftime('%d-%m-%Y')} की ड्यूटी में लगे कर्मियों की समरी",
-                            df_left=df_h_crosstab,
-                            empty_msg_left="💡 इस दिनांक के लिए कोई ड्यूटी दर्ज नहीं हुई है।",
-                            title_right=f"शेष बचे कर्मियों का विवरण दिनांक {h_view_date.strftime('%d-%m-%Y')}",
-                            df_right=df_h_remaining_summary
+                        st.caption(f"🕒 अंतिम अपडेट: {datetime.now().strftime('%d-%m-%Y %H:%M:%S')}")
+                        render_unified_duty_summary_table(
+                            header_title=f"📊 {h_scope_name} — ड्यूटी सारांश दिनांक {h_view_date.strftime('%d-%m-%Y')}",
+                            df_busy=df_h_all, rank_col_busy='rank_name',
+                            df_all_emp=df_h_rem_emp, rank_col_emp='designation',
+                            df_available_emp=df_h_rem_available, rank_col_avail='designation'
                         )
+                        render_thana_submission_status(scope_thana_list_filtered, h_view_date)
 
                         st.markdown("---")
 
@@ -2796,12 +3094,11 @@ else:
                             margins=True, margins_name='कुल'
                         )
 
-                    render_colorful_summary_box(
-                        title_left=f"दिनांक {circle_summary_view_date.strftime('%d-%m-%Y')} की ड्यूटी में लगे कर्मियों की समरी / विवरण",
-                        df_left=df_c_crosstab,
-                        empty_msg_left=f"💡 इस दिनांक के लिए {summary_label_circle} कोई ड्यूटी दर्ज नहीं हुई है।",
-                        title_right=f"शेष बचे कर्मियों का विवरण दिनांक {circle_summary_view_date.strftime('%d-%m-%Y')}",
-                        df_right=df_c_remaining_summary
+                    render_unified_duty_summary_table(
+                        header_title=f"📊 {assigned_circle} — ड्यूटी सारांश दिनांक {circle_summary_view_date.strftime('%d-%m-%Y')}",
+                        df_busy=df_c_all, rank_col_busy='rank_name',
+                        df_all_emp=df_c_rem_emp, rank_col_emp='designation',
+                        df_available_emp=df_c_rem_available, rank_col_avail='designation'
                     )
         except Exception:
             pass
@@ -6291,12 +6588,11 @@ else:
                             margins=True, margins_name='कुल'
                         )
 
-                    render_colorful_summary_box(
-                        title_left=f"दिनांक {th_view_date.strftime('%d-%m-%Y')} की ड्यूटी में लगे कर्मियों की समरी / विवरण",
-                        df_left=df_th_crosstab,
-                        empty_msg_left="💡 इस दिनांक के लिए इस थाने में कोई ड्यूटी दर्ज नहीं हुई है।",
-                        title_right=f"शेष बचे कर्मियों का विवरण दिनांक {th_view_date.strftime('%d-%m-%Y')}",
-                        df_right=df_th_remaining_summary
+                    render_unified_duty_summary_table(
+                        header_title=f"📊 {assigned_thana} — ड्यूटी सारांश दिनांक {th_view_date.strftime('%d-%m-%Y')}",
+                        df_busy=df_th_all, rank_col_busy='rank_name',
+                        df_all_emp=df_th_rem_emp, rank_col_emp='designation',
+                        df_available_emp=df_th_rem_available, rank_col_avail='designation'
                     )
             except Exception:
                 pass
@@ -6685,7 +6981,6 @@ else:
                         })
                         df_wo_today_display.insert(0, 'क्रम सं.', range(1, len(df_wo_today_display) + 1))
                         st.dataframe(df_wo_today_display, use_container_width=True, hide_index=True)
-                        df_wo_today_display.insert(0, 'क्रम सं.', range(1, len(df_wo_today_display) + 1))
                         # ✅ नई सुविधा: "साप्ताहिक अवकाश दिनांक" कॉलम को हरे रंग में हाइलाइट
                         # करना — ताकि उस ख़ास तारीख़ पर तुरंत ध्यान जाए।
                         def _highlight_wo_date_col(df_wo_style):
@@ -6718,7 +7013,6 @@ else:
                         })
                         df_wo_upcoming_display.insert(0, 'क्रम सं.', range(1, len(df_wo_upcoming_display) + 1))
                         st.dataframe(df_wo_upcoming_display, use_container_width=True, hide_index=True)
-                        df_wo_upcoming_display.insert(0, 'क्रम सं.', range(1, len(df_wo_upcoming_display) + 1))
                         # ✅ नई सुविधा: यहाँ भी "साप्ताहिक अवकाश दिनांक" कॉलम हरे रंग में
                         styled_wo_upcoming = df_wo_upcoming_display.style.apply(_highlight_wo_date_col, axis=None)
                         try:

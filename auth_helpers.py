@@ -229,6 +229,46 @@ def get_districts_for_zone(zone_name: str):
     return result
 
 
+# ✅ नई सुविधा: किसी जोन के अंतर्गत सभी रेंज (परिक्षेत्र) — हर एक का नाम व
+# 'is_active' (यानी उस रेंज का डेटा-स्ट्रक्चर तैयार/फंक्शनल है या नहीं) दोनों
+# सहित लौटाता है। जोन लॉगिन के "रेंज चुनें" ड्रॉपडाउन हेतु प्रयोग होगा।
+def get_ranges_for_zone(zone_name: str):
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT r.range_name, r.is_active FROM ranges r
+        JOIN zones z ON r.zone_id = z.id
+        WHERE z.zone_name = %s
+        ORDER BY r.range_name
+    """, (zone_name,))
+    result = [{"range_name": row[0], "is_active": bool(row[1])} for row in cursor.fetchall()]
+    cursor.close()
+    conn.close()
+    return result
+
+
+# ✅ नई सुविधा: किसी रेंज का डेटा-स्ट्रक्चर वाकई "फंक्शनल/तैयार" है या नहीं —
+# ranges.is_active=1 होना चाहिए, साथ ही उस रेंज में कम से कम 1 सक्रिय जनपद
+# भी जुड़ा होना चाहिए (दोनों शर्तें एक साथ)।
+def is_range_functional(range_name: str) -> bool:
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT r.is_active, COUNT(d.id) AS district_count
+        FROM ranges r
+        LEFT JOIN districts d ON d.range_id = r.id AND d.is_active = TRUE
+        WHERE r.range_name = %s
+        GROUP BY r.id, r.is_active
+    """, (range_name,))
+    row = cursor.fetchone()
+    cursor.close()
+    conn.close()
+    if row is None:
+        return False
+    is_active_flag, district_count = row
+    return bool(is_active_flag) and district_count > 0
+
+
 def get_thanas_for_zone_hq(zone_name: str):
     """किसी जोन के सभी परिक्षेत्रों के सभी जिलों के सभी थाने — जोन HQ के डैशबोर्ड हेतु।"""
     conn = _get_conn()
