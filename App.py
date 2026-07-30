@@ -981,10 +981,13 @@ DISTRICT_LIST = ["-- कृपया अपना जनपद चुनें -
  
 SPECIAL_DUTY_TYPES = [
     "कृपया विशेष ड्यूटी का चयन करें",
-    "संतरी ड्यूटी",
+     "संतरी ड्यूटी",
     "होमगार्ड ड्यूटी",
     "पी0आर0डी0 ड्यूटी",
     "सम्बद्धता ड्यूटी",
+    "विवेचना कार्य",
+    "खेलकूद ड्यूटी",
+    "अन्य जगह ड्यूटी",
     "महिला हेल्पडेस्क ड्यूटी",
     "साइबर हेल्पडेस्क ड्यूटी",
     "मेडिकल ड्यूटी (पुरुष)",
@@ -1001,7 +1004,7 @@ SPECIAL_DUTY_TYPES = [
 ]
 
 DUTY_TYPES = [
-    "शांति व्यवस्था ड्यूटी (L&O)", "वीआईपी (VIP) – ड्यूटी","रात्रि गश्त","फुट पैट्रोलिंग / पैदल गश्त", "पिकेट/गश्त",
+    "शांति व्यवस्था ड्यूटी (L&O)", "आकस्मिक ड्यूटी", "वीआईपी (VIP) – ड्यूटी","रात्रि गश्त","फुट पैट्रोलिंग / पैदल गश्त", "पिकेट/गश्त",
     "सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी","रिजर्व ड्यूटी", "संतरी ड्यूटी", "कोर्ट ड्यूटी",
     "समन तामीला", "तफ्तीश/जांच", "चाइल्डकेयर अवकाश", "पितृत्व अवकाश",
     "मातृत्व अवकाश", "आकस्मिक अवकाश", "प्रसूति अवकाश", "उपार्जित अवकाश",
@@ -3431,11 +3434,12 @@ else:
             ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
             ("tab5", "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध"),
             ("tab8", "🗓️ साप्ताहिक अवकाश"),
+            ("tab9", "🔙 वापसी दर्ज करें (गए हुए कर्मी)"),
         ]
         # ✅ नई सुविधा: थाना लॉगिन के तुरंत बाद डिफ़ॉल्ट रूप से "tab7" (आज की ड्यूटी स्थिति लाइव) खुले
         if "thana_nav_key" not in st.session_state:
             st.session_state["thana_nav_key"] = "tab7"
-        thana_selected_nav = render_sidebar_nav("thana_nav_key", thana_nav_options, title=f"📂 थाना - {assigned_thana}", skip_heading_for=["tab7", "tab1", "tab2", "tab3", "tab4", "tab5", "tab8"])
+        thana_selected_nav = render_sidebar_nav("thana_nav_key", thana_nav_options, title=f"📂 थाना - {assigned_thana}", skip_heading_for=["tab7", "tab1", "tab2", "tab3", "tab4", "tab5", "tab8", "tab9"])
  
         # =====================================================================
         # THANA TAB 6: Special Duty
@@ -3820,16 +3824,33 @@ else:
                     key="hg_prd_shift_choice_v1"
                 )
 
-            # ✅ नई सुविधा: सम्बद्धता ड्यूटी — सिर्फ एक कैलेंडर (जब से सम्बद्ध हैं)
-            is_sambaddhata_duty = (special_duty_main == "सम्बद्धता ड्यूटी")
-            sambaddhata_since_date = None
-            if is_sambaddhata_duty:
-                st.markdown("#### 📅 सम्बद्धता तिथि")
-                sambaddhata_since_date = st.date_input(
-                    "जब से सम्बद्ध हैं, वह दिनांक चुनें",
-                    date.today(),
-                    key="sambaddhata_since_date"
-                )
+            # ✅ नई सुविधा: विवेचना कार्य / खेलकूद ड्यूटी / सम्बद्धता ड्यूटी / अन्य जगह
+            # ड्यूटी — जाने का दिनांक/समय स्पष्ट, आने का अक्सर नहीं। वापसी अनिश्चित हो
+            # तो कर्मी तब तक व्यस्त रहेगा जब तक "🔙 वापसी दर्ज करें" टैब से वापसी दर्ज न हो।
+            OPEN_ENDED_DUTY_TYPES = {"विवेचना कार्य", "खेलकूद ड्यूटी", "सम्बद्धता ड्यूटी", "अन्य जगह ड्यूटी"}
+            is_open_ended_duty = (special_duty_main in OPEN_ENDED_DUTY_TYPES)
+            open_ended_departure_dt = None
+            open_ended_return_known = None
+            open_ended_return_dt = None
+            if is_open_ended_duty:
+                st.markdown("#### 📅 प्रस्थान एवं वापसी विवरण")
+                oe_c1, oe_c2 = st.columns(2)
+                with oe_c1:
+                    oe_dep_date = st.date_input("प्रस्थान दिनांक", date.today(), key="oe_dep_date")
+                    oe_dep_time = st.time_input("प्रस्थान समय", value=dt_module.time(9, 0), key="oe_dep_time")
+                    open_ended_departure_dt = datetime.combine(oe_dep_date, oe_dep_time)
+                with oe_c2:
+                    open_ended_return_known = st.radio(
+                        "क्या वापसी की दिनांक/समय अभी निश्चित है?",
+                        ["नहीं (अभी अनिश्चित है)", "हाँ (दिनांक/समय पता है)"],
+                        key="oe_return_known"
+                    )
+                    if open_ended_return_known == "हाँ (दिनांक/समय पता है)":
+                        oe_ret_date = st.date_input("वापसी दिनांक", date.today(), key="oe_ret_date")
+                        oe_ret_time = st.time_input("वापसी समय", value=dt_module.time(18, 0), key="oe_ret_time")
+                        open_ended_return_dt = datetime.combine(oe_ret_date, oe_ret_time)
+                if open_ended_return_known == "नहीं (अभी अनिश्चित है)":
+                    st.info("ℹ️ वापसी बाद में '🔙 वापसी दर्ज करें' टैब से दर्ज करें — तभी यह कर्मी दोबारा उपलब्ध सूची में आएगा।")
 
             conn_special = get_db_connection()
             df_special_employees = pd.DataFrame()
@@ -4101,13 +4122,28 @@ else:
                                         start_dt = dt_module.datetime.combine(special_start_date, special_start_time or dt_module.time(8, 0))
                                         end_dt = dt_module.datetime.combine(special_end_date, special_end_time or dt_module.time(20, 0))
                                         full_duty_string += f" | {start_dt.strftime('%d-%m-%Y %H:%M')} से {end_dt.strftime('%d-%m-%Y %H:%M')}"
-                                    elif is_sambaddhata_duty and sambaddhata_since_date:
-                                        full_duty_string += f" | जब से सम्बद्ध: {sambaddhata_since_date.strftime('%d-%m-%Y')}"
+                                    elif is_open_ended_duty and open_ended_departure_dt:
+                                        # ✅ dot-प्रारूप जान-बूझकर: dash-प्रारूप वाला busy-check regex
+                                        # इसे "समाप्ति समय" न समझे, इसलिए dot इस्तेमाल किया गया है।
+                                        full_duty_string += f" | प्रस्थान: {open_ended_departure_dt.strftime('%d.%m.%Y %H:%M')}"
+                                        if open_ended_return_known == "हाँ (दिनांक/समय पता है)" and open_ended_return_dt:
+                                            full_duty_string += f" | वापसी: {open_ended_return_dt.strftime('%d-%m-%Y %H:%M')}"
+                                        else:
+                                            full_duty_string += " | (वापसी दर्ज होना शेष)"
                                     # ✅ नई सुविधा: होमगार्ड/पी0आर0डी0 ड्यूटी विवरण में चयनित पारी भी जोड़ें
                                     if (is_homeguard_duty or is_prd_duty) and hg_prd_shift_choice and hg_prd_shift_choice != "-- चयन करें --":
                                         full_duty_string += f" | पारी: {hg_prd_shift_choice}"
                                     if special_duty_desc:
                                         full_duty_string += f" - {special_duty_desc}"
+
+                                    leave_from_val_special = None
+                                    leave_to_val_special = None
+                                    if is_open_ended_duty and open_ended_departure_dt:
+                                        leave_from_val_special = open_ended_departure_dt.date()
+                                        if open_ended_return_known == "हाँ (दिनांक/समय पता है)" and open_ended_return_dt:
+                                            leave_to_val_special = open_ended_return_dt.date()
+                                        else:
+                                            leave_to_val_special = date(2099, 12, 31)
 
                                     inserted_counter_special = 0
                                     for ui_item in selected_ui_labels_special:
@@ -4119,15 +4155,17 @@ else:
                                         q_insert_special = """
                                             INSERT INTO duty_allocations
                                             (duty_date, pno_number, emp_name, rank_name, thana, duty_details, leave_from, leave_to)
-                                            VALUES (%s, %s, %s, %s, %s, %s, NULL, NULL)
+                                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                                             ON DUPLICATE KEY UPDATE
-                                            duty_details=%s, thana=%s, emp_name=%s, rank_name=%s
+                                            duty_details=%s, thana=%s, emp_name=%s, rank_name=%s, leave_from=%s, leave_to=%s
                                         """
                                         cursor_save_special.execute(q_insert_special, [
                                             special_date, t_pno_special, t_meta_special['emp_name'],
                                             t_meta_special['designation'], assigned_thana, full_duty_string,
+                                            leave_from_val_special, leave_to_val_special,
                                             full_duty_string, assigned_thana,
-                                            t_meta_special['emp_name'], t_meta_special['designation']
+                                            t_meta_special['emp_name'], t_meta_special['designation'],
+                                            leave_from_val_special, leave_to_val_special
                                         ])
                                         # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — विशेष ड्यूटी की
                                         # सूची में कहीं भी "अवकाश/गैर हाजिर/निलम्बित" नहीं है, इसलिए
@@ -7036,4 +7074,82 @@ else:
                     st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_wo_view}")
                     if conn_wo_view.is_connected():
                         conn_wo_view.close()
+                        # =====================================================================
+        # THANA TAB 9: वापसी दर्ज करें (विवेचना/खेलकूद/सम्बद्धता/अन्य जगह ड्यूटी)
+        # =====================================================================
+        elif thana_selected_nav == "tab9":
+            st.markdown(f"### 🔙 {assigned_thana} - वापसी दर्ज करें (गए हुए कर्मी)")
+            st.caption(
+                "ℹ️ यहाँ वे कर्मी दिखेंगे जिनकी विवेचना कार्य / खेलकूद ड्यूटी / सम्बद्धता ड्यूटी / "
+                "अन्य जगह ड्यूटी लगाते समय वापसी की दिनांक निश्चित नहीं बताई गई थी। जैसे ही यहाँ से "
+                "वापसी दर्ज करेंगे, वह कर्मी तुरंत दोबारा उपलब्ध सूची में आ जाएगा।"
+            )
+
+            conn_ret_view = get_db_connection()
+            df_open_returns = pd.DataFrame()
+            if conn_ret_view is not None:
+                try:
+                    cursor_ret_view = conn_ret_view.cursor()
+                    cursor_ret_view.execute("SET NAMES utf8mb4;")
+                    cursor_ret_view.execute("""
+                        SELECT id, pno_number, emp_name, rank_name, duty_details, duty_date
+                        FROM duty_allocations
+                        WHERE thana = %s AND duty_details LIKE '%%(वापसी दर्ज होना शेष)%%'
+                        ORDER BY emp_name ASC
+                    """, [assigned_thana])
+                    df_open_returns = pd.DataFrame(
+                        cursor_ret_view.fetchall(),
+                        columns=['id', 'pno_number', 'emp_name', 'rank_name', 'duty_details', 'duty_date']
+                    )
+                    cursor_ret_view.close()
+                    conn_ret_view.close()
+                except Exception as e_ret_view:
+                    st.error(f"सूची लोड त्रुटि: {e_ret_view}")
+                    if conn_ret_view.is_connected():
+                        conn_ret_view.close()
+
+            if df_open_returns.empty:
+                st.info("✅ फ़िलहाल कोई कर्मी 'वापसी दर्ज होना शेष' स्थिति में नहीं है।")
+            else:
+                st.warning(f"⚠️ कुल {len(df_open_returns)} कर्मी अभी बाहर गए हुए हैं (वापसी दर्ज करनी बाकी है)।")
+                for _, ret_row in df_open_returns.iterrows():
+                    pno_ret_clean = norm_pno(ret_row['pno_number'])
+                    exp_title_ret = f"👮 {ret_row['emp_name']} (PNO: {pno_ret_clean}) — {ret_row['rank_name']}"
+                    with st.expander(exp_title_ret):
+                        st.markdown(f"**वर्तमान विवरण:** {ret_row['duty_details']}")
+                        ret_c1, ret_c2 = st.columns(2)
+                        with ret_c1:
+                            ret_date_input = st.date_input(
+                                "वापसी दिनांक", date.today(), key=f"ret_date_{ret_row['id']}"
+                            )
+                        with ret_c2:
+                            ret_time_input = st.time_input(
+                                "वापसी समय", value=datetime.now().time(), key=f"ret_time_{ret_row['id']}"
+                            )
+                        if st.button("✅ वापसी दर्ज करें (OK)", key=f"ret_confirm_{ret_row['id']}", type="primary", use_container_width=True):
+                            ret_dt_final = datetime.combine(ret_date_input, ret_time_input)
+                            conn_ret_save = get_db_connection()
+                            if conn_ret_save is not None:
+                                try:
+                                    cursor_ret_save = conn_ret_save.cursor()
+                                    cursor_ret_save.execute("SET NAMES utf8mb4;")
+                                    new_details_ret = ret_row['duty_details'].replace(
+                                        " | (वापसी दर्ज होना शेष)",
+                                        f" | वापसी: {ret_dt_final.strftime('%d-%m-%Y %H:%M')}"
+                                    )
+                                    cursor_ret_save.execute("""
+                                        UPDATE duty_allocations
+                                        SET duty_details = %s, leave_to = %s
+                                        WHERE id = %s
+                                    """, [new_details_ret, ret_dt_final.date(), int(ret_row['id'])])
+                                    conn_ret_save.commit()
+                                    cursor_ret_save.close()
+                                    conn_ret_save.close()
+                                    st.success(f"🎉 {ret_row['emp_name']} की वापसी दर्ज हो गई — अब यह कर्मी उपलब्ध सूची में है।")
+                                    time.sleep(1.2)
+                                    st.rerun()
+                                except Exception as e_ret_save:
+                                    st.error(f"वापसी दर्ज करने में त्रुटि: {e_ret_save}")
+                                    if conn_ret_save.is_connected():
+                                        conn_ret_save.close()
 # Done
