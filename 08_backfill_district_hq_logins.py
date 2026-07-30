@@ -14,8 +14,12 @@ import pandas as pd
 
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri2026"
-DB_NAME = "blr_police"
+# DB_PASS = "Virajsri2026"
+# DB_NAME = "blr_police"
+
+
+DB_PASS = "Virajsri@2026"
+DB_NAME = "balrampur_police"
 
 # ✅ जितने भी पहले से मौजूद जिलों के लिए backfill करना है, यहाँ लिखें
 DISTRICT_USERNAME_SLUG = {

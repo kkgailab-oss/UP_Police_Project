@@ -39,8 +39,11 @@ import pandas as pd
 # ============================ यहाँ बदलें (ज़रूरत पड़े तो) ====================
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri2026"
-DB_NAME = "blr_police"
+# DB_PASS = "Virajsri2026"
+# DB_NAME = "blr_police"
+
+DB_PASS = "Virajsri@2026"
+DB_NAME = "balrampur_police"
 
 # ✅ इसी क्रम में प्रोसेस होंगे — (जिला-नाम, Excel फ़ाइल का नाम)
 DISTRICTS_TO_ADD = [
