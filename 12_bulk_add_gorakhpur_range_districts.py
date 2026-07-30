@@ -31,12 +31,14 @@ import string
 import bcrypt
 import mysql.connector
 import pandas as pd
+from config_db import DBConfig
 
 # ============================ यहाँ बदलें (ज़रूरत पड़े तो) ====================
-DB_HOST = "localhost"
-DB_USER = "root"
-DB_PASS = "Virajsri2026"
-DB_NAME = "blr_police"
+
+DB_HOST = DBConfig.DB_HOST
+DB_USER = DBConfig.DB_USER
+DB_PASS = DBConfig.DB_PASS
+DB_NAME = DBConfig.DB_NAME
 
 # ✅ इसी क्रम में प्रोसेस होंगे — (जिला-नाम, Excel फ़ाइल का नाम)
 DISTRICTS_TO_ADD = [
