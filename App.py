@@ -341,7 +341,7 @@ def render_hierarchy_live_summary(scope_label, thana_list, widget_key_prefix):
 
 # ✅ FIX: यह फंक्शन पहले गलती से norm_pno के अंदर (अप्रयुक्त/टूटा हुआ) था — अब सही जगह पर,
 # ☰ एक्सपैंड/कोलैप्स बटन सहित। यही फंक्शन HQ व थाना दोनों के टैब मेनू बनाएगा।
-def render_sidebar_nav(nav_key, options, title="📂 मेनू"):
+def render_sidebar_nav(nav_key, options, title="📂 मेनू", skip_heading_for=None):
     """
     options: [(key, label), ...] की सूची।
     साइडबार में बटन दिखाता है (Streamlit के अपने "<<"/">>" तीर से खुलता/बंद होता है),
@@ -379,12 +379,13 @@ def render_sidebar_nav(nav_key, options, title="📂 मेनू"):
         </style>
     """, unsafe_allow_html=True)
 
-    st.markdown(
-        f"<h3 style='color:#002147; border-left:6px solid #FFD700; padding-left:12px; margin-top:0;'>"
-        f"{labels_map[st.session_state[nav_key]]}</h3>",
-        unsafe_allow_html=True
-    )
-    st.markdown("<hr style='margin-top:0;'>", unsafe_allow_html=True)
+    if st.session_state[nav_key] not in (skip_heading_for or []):
+        st.markdown(
+            f"<h3 style='color:#002147; border-left:6px solid #FFD700; padding-left:12px; margin-top:0;'>"
+            f"{labels_map[st.session_state[nav_key]]}</h3>",
+            unsafe_allow_html=True
+        )
+        st.markdown("<hr style='margin-top:0;'>", unsafe_allow_html=True)
 
     # ✅ नई सुविधा: "साप्ताहिक अवकाश" वाले नेव-बटन को हमेशा गुलाबी रंग में अलग दिखाना,
     # चाहे वह सक्रिय (चयनित) हो या न हो — ताकि इस पर ध्यान आसानी से जाए।
@@ -3421,8 +3422,7 @@ else:
         # नहीं है (पुराना मोबाइल-नंबर आधारित बलरामपुर लॉगिन), तभी पुरानी हार्डकोडेड
         # THANA_MAPPING डिक्शनरी में देखें — ताकि पुराने बलरामपुर यूज़र भी न टूटें।
         assigned_thana = st.session_state.get("assigned_thana_from_db") or THANA_MAPPING.get(st.session_state.user_role, "अज्ञात थाना विंग")
-        st.markdown(f"<h1 style='color:#002147; margin-top:0;'>🛡️ थाना  - {assigned_thana}</h1>", unsafe_allow_html=True)
- 
+
         thana_nav_options = [
             ("tab7", "📊 आज की ड्यूटी स्थिति (लाइव)"),
             ("tab1", "✍️ मैनुअल /विशेष ड्यूटी फीडिंग"),
@@ -3435,13 +3435,13 @@ else:
         # ✅ नई सुविधा: थाना लॉगिन के तुरंत बाद डिफ़ॉल्ट रूप से "tab7" (आज की ड्यूटी स्थिति लाइव) खुले
         if "thana_nav_key" not in st.session_state:
             st.session_state["thana_nav_key"] = "tab7"
-        thana_selected_nav = render_sidebar_nav("thana_nav_key", thana_nav_options, title="📂 थाना मेनू")
+        thana_selected_nav = render_sidebar_nav("thana_nav_key", thana_nav_options, title=f"📂 थाना - {assigned_thana}", skip_heading_for=["tab7", "tab1", "tab2", "tab3", "tab4", "tab5", "tab8"])
  
         # =====================================================================
         # THANA TAB 6: Special Duty
         # =====================================================================
         if thana_selected_nav == "tab1":
-            st.markdown(f"#### 📝 {assigned_thana} - दैनिक ड्यूटी फीडिंग (सामान्य + विशेष)")
+            st.markdown(f"#### 📝 {assigned_thana} - मैनुअल ड्यूटी फीडिंग (सामान्य + विशेष)")
             st.markdown("### 🎯 ड्यूटी दिनांक एवं कैटेगरी चुनें")
             fd_col1_m, fd_col2_m = st.columns(2)
             with fd_col1_m:
@@ -4749,7 +4749,7 @@ else:
         # THANA TAB 2: Auto Duty
         # =====================================================================
         elif thana_selected_nav == "tab2":
-            st.markdown(f"#### 🤖 {assigned_thana} - लोकल ऑटो-ड्यूटी आवंटन")
+            st.markdown(f"#### 🤖 {assigned_thana} - ऑटो-ड्यूटी आवंटन")
             local_auto_date = st.date_input(
                 "आवंटन तिथि का चयन करें",
                 date.today(),
@@ -6506,7 +6506,7 @@ else:
         # THANA TAB 7: आज की ड्यूटी स्थिति (लाइव)
         # =====================================================================
         elif thana_selected_nav == "tab7":
-            st.markdown(f"### 📊 {assigned_thana} - ड्यूटी स्थिति")
+            st.markdown(f"### 📊 {assigned_thana} - आज की लाइव ड्यूटी स्थिति")
 
             # ✅ नई सुविधा: दिनांक चुनने का विकल्प — बैक-डेट भी देख सकते हैं
             th_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="th_summary_view_date")
@@ -6919,7 +6919,7 @@ else:
                                 df_th_combined.insert(0, 'क्रम सं.', range(1, len(df_th_combined) + 1))
                                 st.markdown(f"📊 **संयुक्त (सभी श्रेणी) सूची — {assigned_thana}, आज तक**")
                                 st.dataframe(df_th_combined, use_container_width=True, hide_index=True)
-                with th_live_t6:
+                            with th_live_t6:
                                 st.markdown(f"### 🟢 शेष / उपलब्ध कर्मी सूची — {assigned_thana} (कुल: {len(df_th_remaining_staff)})")
                                 if not df_th_remaining_staff.empty:
                                     df_th_remaining_display = pd.DataFrame({
@@ -6969,6 +6969,13 @@ else:
                     df_wo_upcoming = pd.read_sql(q_wo_upcoming, conn_wo_view, params=[assigned_thana, date.today()])
                     cursor_wo_view.close()
                     conn_wo_view.close()
+
+                    # ✅ FIX: यह फ़ंक्शन अब यहाँ, दोनों if-block से बाहर, define हो रहा है
+                    def _highlight_wo_date_col(df_wo_style):
+                        styles = pd.DataFrame('', index=df_wo_style.index, columns=df_wo_style.columns)
+                        if 'साप्ताहिक अवकाश दिनांक' in df_wo_style.columns:
+                            styles['साप्ताहिक अवकाश दिनांक'] = 'background-color:#A5D6A7; font-weight:bold; color:#1B5E20;'
+                        return styles
 
                     st.markdown(f"#### 🟡 दिनांक {wo_view_date.strftime('%d-%m-%Y')} को साप्ताहिक अवकाश (कुल: {len(df_wo_today)})")
                     if not df_wo_today.empty:
