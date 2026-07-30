@@ -13,8 +13,13 @@ import pandas as pd
 
 DB_HOST = "localhost"
 DB_USER = "root"
-DB_PASS = "Virajsri2026"
-DB_NAME = "blr_police"
+# DB_PASS = "Virajsri2026"
+# DB_NAME = "blr_police"
+
+
+
+DB_PASS = "Virajsri@2026"
+DB_NAME = "balrampur_police"
 
 # ✅ फिक्स्ड यूज़रनेम मैपिंग — परिक्षेत्र
 RANGE_USERNAME_MAP = {
