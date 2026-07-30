@@ -11,6 +11,7 @@ import streamlit.components.v1 as components
 import pandas as pd
 import mysql.connector
 from mysql.connector import Error
+from config_db import DBConfig
 
 from special_duty_utils import (
     is_female_only_special_duty_type,
@@ -735,12 +736,10 @@ components.html("""
 # =============================================================================
 # चरण 2: डेटाबेस कनेक्शन
 # =============================================================================
-DB_HOST = "localhost"
-DB_USER = "root"
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+DB_HOST = DBConfig.DB_HOST
+DB_USER = DBConfig.DB_USER
+DB_PASS = DBConfig.DB_PASS
+DB_NAME = DBConfig.DB_NAME
  
 def get_db_connection():
     try:

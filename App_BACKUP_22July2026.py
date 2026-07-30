@@ -422,12 +422,12 @@ components.html("""
 # =============================================================================
 # चरण 2: डेटाबेस कनेक्शन
 # =============================================================================
-DB_HOST = "localhost"
-DB_USER = "root"
-# DB_PASS = "Virajsri@2026"
-# DB_NAME = "balrampur_police"
-DB_PASS = "Virajsri2026"
-DB_NAME = "blr_police"
+from config_db import DBConfig
+
+DB_HOST = DBConfig.DB_HOST
+DB_USER = DBConfig.DB_USER
+DB_PASS = DBConfig.DB_PASS
+DB_NAME = DBConfig.DB_NAME
  
 def get_db_connection():
     try:

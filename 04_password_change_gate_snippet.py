@@ -4,11 +4,12 @@
 # के ठीक बाद, col_main_title/col_refresh_panel वाली लाइन से पहले डालें।
 # =============================================================================
 
-else:
+# else:
     # ---------------------------------------------------------------------
     # ✅ नई सुविधा: पहली बार लॉगिन पर अनिवार्य पासवर्ड बदलना
     # ---------------------------------------------------------------------
-    if st.session_state.get("must_change_password", False):
+
+if st.session_state.get("must_change_password", False):
         col_pc1, col_pc2, col_pc3 = st.columns([1, 2, 1])
         with col_pc2:
             st.markdown("<br>", unsafe_allow_html=True)

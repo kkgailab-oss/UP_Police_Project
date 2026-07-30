@@ -11,15 +11,12 @@ import random
 import bcrypt
 import mysql.connector
 import pandas as pd
+from config_db import DBConfig
 
-DB_HOST = "localhost"
-DB_USER = "root"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
-
-
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
+DB_HOST = DBConfig.DB_HOST
+DB_USER = DBConfig.DB_USER
+DB_PASS = DBConfig.DB_PASS
+DB_NAME = DBConfig.DB_NAME
 
 # ✅ जितने भी पहले से मौजूद जिलों के लिए backfill करना है, यहाँ लिखें
 DISTRICT_USERNAME_SLUG = {

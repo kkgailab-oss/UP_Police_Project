@@ -1,7 +1,8 @@
 import mysql.connector
+from config_db import DBConfig
 
 conn = mysql.connector.connect(
-    host='localhost', user='root', password='Virajsri2026', database='blr_police'
+    host=DBConfig.DB_HOST, user=DBConfig.DB_USER, password=DBConfig.DB_PASS, database=DBConfig.DB_NAME
 )
 cursor = conn.cursor()
 cursor.execute('SET NAMES utf8mb4;')

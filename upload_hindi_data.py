@@ -8,11 +8,12 @@ print("⏳ फाइल लोड की जा रही है...")
 df = pd.read_excel(excel_file)
 
 print("🔌 डेटाबेस से कनेक्ट हो रहा है...")
+from config_db import DBConfig
 conn = mysql.connector.connect(
-    host="localhost",
-    user="root",
-    password="Virajsri2026",
-    database="blr_police",
+    host=DBConfig.DB_HOST,
+    user=DBConfig.DB_USER,
+    password=DBConfig.DB_PASS,
+    database=DBConfig.DB_NAME,
     charset="utf8mb4",
     use_unicode=True
 )

@@ -18,11 +18,12 @@ try:
 
     # 3. MySQL डेटाबेस से कनेक्शन जोड़ना
     # ⚠️ नीचे 'your_password_here' की जगह अपना असली MySQL पासवर्ड टाइप करें
+    from config_db import DBConfig
     connection = mysql.connector.connect(
-        host="localhost",
-        user="root",
-        password="Virajsri2026",  
-        database="blr_police"
+        host=DBConfig.DB_HOST,
+        user=DBConfig.DB_USER,
+        password=DBConfig.DB_PASS,
+        database=DBConfig.DB_NAME
     )
 
     if connection.is_connected():

@@ -37,13 +37,12 @@ import mysql.connector
 import pandas as pd
 
 # ============================ यहाँ बदलें (ज़रूरत पड़े तो) ====================
-DB_HOST = "localhost"
-DB_USER = "root"
-# DB_PASS = "Virajsri2026"
-# DB_NAME = "blr_police"
+from config_db import DBConfig
 
-DB_PASS = "Virajsri@2026"
-DB_NAME = "balrampur_police"
+DB_HOST = DBConfig.DB_HOST
+DB_USER = DBConfig.DB_USER
+DB_PASS = DBConfig.DB_PASS
+DB_NAME = DBConfig.DB_NAME
 
 # ✅ इसी क्रम में प्रोसेस होंगे — (जिला-नाम, Excel फ़ाइल का नाम)
 DISTRICTS_TO_ADD = [

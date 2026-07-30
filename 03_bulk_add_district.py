@@ -40,10 +40,12 @@ DISTRICT_NAME = "श्रावस्ती"                    # <-- नया
 INPUT_EXCEL = "Thana_input_Shravasti.xlsx"     # <-- आपकी भरी हुई Excel फाइल
 OUTPUT_EXCEL = f"credentials_{DISTRICT_NAME}.xlsx"
 
-DB_HOST = "localhost"
-DB_USER = "root"
-DB_PASS = "Virajsri2026"
-DB_NAME = "blr_police"
+from config_db import DBConfig
+
+DB_HOST = DBConfig.DB_HOST
+DB_USER = DBConfig.DB_USER
+DB_PASS = DBConfig.DB_PASS
+DB_NAME = DBConfig.DB_NAME
 
 # ✅ नई सुविधा: हर जिला किस परिक्षेत्र में आता है — यहीं से अपने-आप जुड़ जाएगा
 DISTRICT_RANGE_MAP = {
