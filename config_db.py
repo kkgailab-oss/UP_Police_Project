@@ -21,7 +21,7 @@ class DBConfig:
 
 
 
-    #Setup to run live data locally 
+    # #Setup to run live data locally 
     # DB_HOST = "178.16.139.154"
     # DB_USER = "workbench"
     # DB_PASS = "Satyendra@9125"

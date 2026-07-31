@@ -2707,7 +2707,111 @@ else:
             unsafe_allow_html=True
         )
         st.info("ℹ️ यह सिर्फ देखने (व्यू-ओनली) के लिए है — यहाँ से कोई ड्यूटी लगाई/बदली/डिलीट नहीं की जा सकती।")
+    # st.info("ℹ️ यह सिर्फ देखने (व्यू-ओनली) के लिए है — यहाँ से कोई ड्यूटी लगाई/बदली/डिलीट नहीं की जा सकती।")
 
+        # ✅ नई सुविधा: कर्मी मास्टर खोज — पूरे डेटाबेस (समस्त जनपद/थाने) में PNO/नाम से खोज
+        st.markdown("""
+            <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
+                        padding:10px 16px; border-radius:8px; font-weight:bold; font-size:17px;
+                        text-align:center; margin-top:10px; margin-bottom:8px;">
+                🔍 कर्मी मास्टर खोज (समस्त जनपद)
+            </div>
+        """, unsafe_allow_html=True)
+        zmst_c1, zmst_c2 = st.columns(2)
+        with zmst_c1:
+            zmst_search_pno = st.text_input("🔢 PNO से खोजें", "", key="zone_mst_search_pno").strip()
+        with zmst_c2:
+            zmst_search_name = st.text_input("👤 नाम से खोजें", "", key="zone_mst_search_name").strip()
+
+        if st.button("🔍 खोजें", type="primary", use_container_width=True, key="zone_mst_search_btn"):
+            if not zmst_search_pno and not zmst_search_name:
+                st.warning("⚠️ कृपया PNO या नाम में से कम से कम एक भरें।")
+            else:
+                conn_zmst = get_db_connection()
+                if conn_zmst is not None:
+                    try:
+                        q_zmst = """
+                            SELECT e.pno_number AS 'PNO', e.emp_name AS 'नाम', e.designation AS 'पदनाम',
+                                   e.Thana AS 'थाना', d.district_name AS 'जनपद', e.mobile_number AS 'मोबाइल नंबर'
+                            FROM employees e
+                            LEFT JOIN thanas t ON t.thana_name = e.Thana
+                            LEFT JOIN districts d ON t.district_id = d.id
+                            WHERE 1=1
+                        """
+                        zmst_params = []
+                        if zmst_search_pno:
+                            q_zmst += " AND e.pno_number LIKE %s"
+                            zmst_params.append(f"%{zmst_search_pno}%")
+                        if zmst_search_name:
+                            q_zmst += " AND e.emp_name LIKE %s"
+                            zmst_params.append(f"%{zmst_search_name}%")
+                        q_zmst += " ORDER BY d.district_name, e.Thana, e.emp_name"
+
+                        df_zmst = pd.read_sql(q_zmst, conn_zmst, params=zmst_params)
+                        conn_zmst.close()
+
+                        if df_zmst.empty:
+                            st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
+                        else:
+                            df_zmst['मोबाइल नंबर'] = df_zmst['मोबाइल नंबर'].fillna("N/A")
+                            df_zmst.insert(0, 'क्रम सं.', range(1, len(df_zmst) + 1))
+                            st.success(f"✅ कुल {len(df_zmst)} कर्मी मिले।")
+                            st.dataframe(df_zmst, use_container_width=True, hide_index=True)
+                    except Exception as e_zmst:
+                        st.error(f"खोज त्रुटि: {e_zmst}")
+                        if conn_zmst.is_connected():
+                            conn_zmst.close()
+        st.markdown("---")
+
+        zone_ranges_info = get_ranges_for_zone(h_zone_name)
+        # ✅ नई सुविधा: पूरे जोन में PNO/नाम से कर्मी खोजें
+        st.markdown("""
+            <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
+                        padding:10px 16px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
+                        text-align:center;">
+                🔍 कर्मी खोज (पूरे जोन में)
+            </div>
+        """, unsafe_allow_html=True)
+        zone_search_col1, zone_search_col2 = st.columns(2)
+        with zone_search_col1:
+            zone_staff_search_pno = st.text_input("🔍 PNO से खोजें", "", key="zone_staff_search_pno_v1").strip()
+        with zone_search_col2:
+            zone_staff_search_name = st.text_input("🔍 नाम से खोजें", "", key="zone_staff_search_name_v1").strip()
+
+        if zone_staff_search_pno or zone_staff_search_name:
+            zone_all_thanas_for_search = get_thanas_for_zone_hq(h_zone_name)
+            if not zone_all_thanas_for_search:
+                st.info("ℹ️ इस जोन में अभी कोई थाना नहीं मिला।")
+            else:
+                conn_zone_search = get_db_connection()
+                if conn_zone_search is not None:
+                    try:
+                        fmt_zone_search = ','.join(['%s'] * len(zone_all_thanas_for_search))
+                        q_zone_search = f"""
+                            SELECT pno_number AS 'PNO', emp_name AS 'नाम', designation AS 'पदनाम',
+                                   Thana AS 'थाना', mobile_number AS 'मोबाइल नंबर'
+                            FROM employees WHERE Thana IN ({fmt_zone_search})
+                        """
+                        zone_search_params = list(zone_all_thanas_for_search)
+                        if zone_staff_search_pno:
+                            q_zone_search += " AND pno_number LIKE %s"
+                            zone_search_params.append(f"%{zone_staff_search_pno}%")
+                        if zone_staff_search_name:
+                            q_zone_search += " AND emp_name LIKE %s"
+                            zone_search_params.append(f"%{zone_staff_search_name}%")
+                        df_zone_search_result = pd.read_sql(q_zone_search, conn_zone_search, params=zone_search_params)
+                        conn_zone_search.close()
+                        if not df_zone_search_result.empty:
+                            st.success(f"✅ कुल {len(df_zone_search_result)} कर्मी मिले।")
+                            st.dataframe(df_zone_search_result.reset_index(drop=True), use_container_width=True, hide_index=True)
+                        else:
+                            st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
+                    except Exception as e_zone_search:
+                        st.error(f"कर्मी खोज त्रुटि: {e_zone_search}")
+                        if conn_zone_search.is_connected():
+                            conn_zone_search.close()
+
+        st.markdown("<br>", unsafe_allow_html=True)
         zone_ranges_info = get_ranges_for_zone(h_zone_name)
         if not zone_ranges_info:
             st.warning("⚠️ इस जोन में अभी कोई परिक्षेत्र (रेंज) नहीं जोड़ी गई है।")
@@ -2785,6 +2889,60 @@ else:
 
         st.markdown(f"<h2 style='color:#002147; margin-top:0;'>{h_role_label} — {h_scope_name}</h2>", unsafe_allow_html=True)
         st.info("ℹ️ यह सिर्फ देखने (व्यू-ओनली) के लिए है — यहाँ से कोई ड्यूटी लगाई/बदली/डिलीट नहीं की जा सकती।")
+
+        # ✅ नई सुविधा: कर्मी मास्टर खोज — पूरे जनपद के डेटाबेस में PNO/नाम से खोज
+        st.markdown("""
+            <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
+                        padding:10px 16px; border-radius:8px; font-weight:bold; font-size:17px;
+                        text-align:center; margin-top:10px; margin-bottom:8px;">
+                🔍 कर्मी मास्टर खोज (समस्त जनपद)
+            </div>
+        """, unsafe_allow_html=True)
+        hmst_c1, hmst_c2 = st.columns(2)
+        with hmst_c1:
+            hmst_search_pno = st.text_input("🔢 PNO से खोजें", "", key="h_mst_search_pno").strip()
+        with hmst_c2:
+            hmst_search_name = st.text_input("👤 नाम से खोजें", "", key="h_mst_search_name").strip()
+
+        if st.button("🔍 खोजें", type="primary", use_container_width=True, key="h_mst_search_btn"):
+            if not hmst_search_pno and not hmst_search_name:
+                st.warning("⚠️ कृपया PNO या नाम में से कम से कम एक भरें।")
+            else:
+                conn_hmst = get_db_connection()
+                if conn_hmst is not None:
+                    try:
+                        q_hmst = """
+                            SELECT e.pno_number AS 'PNO', e.emp_name AS 'नाम', e.designation AS 'पदनाम',
+                                   e.Thana AS 'थाना', d.district_name AS 'जनपद', e.mobile_number AS 'मोबाइल नंबर'
+                            FROM employees e
+                            LEFT JOIN thanas t ON t.thana_name = e.Thana
+                            LEFT JOIN districts d ON t.district_id = d.id
+                            WHERE 1=1
+                        """
+                        hmst_params = []
+                        if hmst_search_pno:
+                            q_hmst += " AND e.pno_number LIKE %s"
+                            hmst_params.append(f"%{hmst_search_pno}%")
+                        if hmst_search_name:
+                            q_hmst += " AND e.emp_name LIKE %s"
+                            hmst_params.append(f"%{hmst_search_name}%")
+                        q_hmst += " ORDER BY d.district_name, e.Thana, e.emp_name"
+
+                        df_hmst = pd.read_sql(q_hmst, conn_hmst, params=hmst_params)
+                        conn_hmst.close()
+
+                        if df_hmst.empty:
+                            st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
+                        else:
+                            df_hmst['मोबाइल नंबर'] = df_hmst['मोबाइल नंबर'].fillna("N/A")
+                            df_hmst.insert(0, 'क्रम सं.', range(1, len(df_hmst) + 1))
+                            st.success(f"✅ कुल {len(df_hmst)} कर्मी मिले।")
+                            st.dataframe(df_hmst, use_container_width=True, hide_index=True)
+                    except Exception as e_hmst:
+                        st.error(f"खोज त्रुटि: {e_hmst}")
+                        if conn_hmst.is_connected():
+                            conn_hmst.close()
+        st.markdown("---")
 
         # अपने दायरे (scope) के सभी थाने निकालें
         if h_role == "district_hq":
@@ -2954,6 +3112,54 @@ else:
                         st.error(f"डेटाबेस त्रुटि: {str(e_hierarchy)}")
                     finally:
                         conn_h.close()
+
+        # ✅ नई सुविधा: इस दायरे (जनपद/परिक्षेत्र) के सभी कर्मियों में PNO/नाम से खोज
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown("""
+            <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
+                        padding:10px 16px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
+                        text-align:center;">
+                🔍 कर्मी खोज (इस दायरे के सभी थाने)
+            </div>
+        """, unsafe_allow_html=True)
+        h_search_col1, h_search_col2 = st.columns(2)
+        with h_search_col1:
+            h_staff_search_pno = st.text_input("🔍 PNO से खोजें", "", key="h_staff_search_pno_v1").strip()
+        with h_search_col2:
+            h_staff_search_name = st.text_input("🔍 नाम से खोजें", "", key="h_staff_search_name_v1").strip()
+
+        if h_staff_search_pno or h_staff_search_name:
+            if not scope_thana_list_filtered:
+                st.info("ℹ️ इस दायरे में अभी कोई थाना नहीं मिला।")
+            else:
+                conn_h_search = get_db_connection()
+                if conn_h_search is not None:
+                    try:
+                        fmt_h_search = ','.join(['%s'] * len(scope_thana_list_filtered))
+                        q_h_search = f"""
+                            SELECT pno_number AS 'PNO', emp_name AS 'नाम', designation AS 'पदनाम',
+                                   Thana AS 'थाना', mobile_number AS 'मोबाइल नंबर'
+                            FROM employees WHERE Thana IN ({fmt_h_search})
+                        """
+                        h_search_params = list(scope_thana_list_filtered)
+                        if h_staff_search_pno:
+                            q_h_search += " AND pno_number LIKE %s"
+                            h_search_params.append(f"%{h_staff_search_pno}%")
+                        if h_staff_search_name:
+                            q_h_search += " AND emp_name LIKE %s"
+                            h_search_params.append(f"%{h_staff_search_name}%")
+                        df_h_search_result = pd.read_sql(q_h_search, conn_h_search, params=h_search_params)
+                        conn_h_search.close()
+                        if not df_h_search_result.empty:
+                            st.success(f"✅ कुल {len(df_h_search_result)} कर्मी मिले।")
+                            st.dataframe(df_h_search_result.reset_index(drop=True), use_container_width=True, hide_index=True)
+                        else:
+                            st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
+                    except Exception as e_h_search:
+                        st.error(f"कर्मी खोज त्रुटि: {e_h_search}")
+                        if conn_h_search.is_connected():
+                            conn_h_search.close()
+
                     # ✅ नई सुविधा: साप्ताहिक अवकाश — इस दायरे (जनपद/परिक्षेत्र/जोन) के सभी थानों का
         st.markdown("<br>", unsafe_allow_html=True)
         st.markdown("""
@@ -3434,11 +3640,12 @@ else:
             ("tab5", "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध"),
             ("tab8", "🗓️ साप्ताहिक अवकाश"),
             ("tab9", "🔙 वापसी दर्ज करें (गए हुए कर्मी)"),
+            ("tab10", "🔍 कर्मी मास्टर खोज (समस्त जनपद)"),
         ]
         # ✅ नई सुविधा: थाना लॉगिन के तुरंत बाद डिफ़ॉल्ट रूप से "tab7" (आज की ड्यूटी स्थिति लाइव) खुले
         if "thana_nav_key" not in st.session_state:
             st.session_state["thana_nav_key"] = "tab7"
-        thana_selected_nav = render_sidebar_nav("thana_nav_key", thana_nav_options, title=f"📂 थाना - {assigned_thana}", skip_heading_for=["tab7", "tab1", "tab2", "tab3", "tab4", "tab5", "tab8", "tab9"])
+        thana_selected_nav = render_sidebar_nav("thana_nav_key", thana_nav_options, title=f"📂 थाना - {assigned_thana}", skip_heading_for=["tab7", "tab1", "tab2", "tab3", "tab4", "tab5", "tab8", "tab9", "tab10"])
  
         # =====================================================================
         # THANA TAB 6: Special Duty
@@ -3787,7 +3994,7 @@ else:
             # सी0सी0यू0 टीम / सी0पी0यू0 टीम — इनमें भी दो अलग-अलग दिनांक+समय (प्रारम्भ व समाप्ति) फील्ड आएँगे
             is_dual_datetime_duty = special_duty_main in {
                 "डाक ड्यूटी", "थाना प्रभारी हमराह ड्यूटी", "जनशिकायत हेल्पडेस्क ड्यूटी",
-                "सी0सी0यू0 टीम", "सी0पी0यू0 टीम (कम्युनिटी पुलिसिंग यूनिट)"
+                "सी0सी0यू0 टीम", "सी0पी0यू0 टीम (कम्युनिटी पुलिसिंग यूनिट)", "मेडिकल ड्यूटी (पुरुष)"
             }
             if special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty or is_dual_datetime_duty:
                 st.markdown("#### ⏰ ड्यूटी समय-सीमा")
@@ -4543,9 +4750,11 @@ else:
                             if form_duty_desc else
                             f"{sentry_start_dt_full.strftime('%d-%m-%Y %H:%M')} से {sentry_end_dt_full.strftime('%d-%m-%Y %H:%M')}"
                         )
-                    elif form_duty_main == "अन्य ड्यूटी":
+                    elif form_duty_main in {"अन्य ड्यूटी", "रात्रि गश्त", "पिकेट/गश्त", "आकस्मिक ड्यूटी"}:
                         st.markdown("#### ⏰ ड्यूटी अवधि")
-                        # ✅ नई सुविधा: "अन्य ड्यूटी" हेतु भी प्रारम्भ/समाप्ति दिनांक व समय
+                        # ✅ नई सुविधा: "अन्य ड्यूटी" के साथ अब "रात्रि गश्त", "पिकेट/गश्त" व
+                        # "आकस्मिक ड्यूटी" के लिए भी प्रारम्भ/समाप्ति दिनांक व समय — ताकि समाप्ति
+                        # समय बीतते ही कर्मी अपने-आप उपलब्ध सूची में वापस आ जाए।
                         atc1, atc2 = st.columns(2)
                         with atc1:
                             any_duty_start_date = st.date_input("प्रारम्भ दिनांक", value=form_date, min_value=date.today(), key="th_any_duty_start_date")
@@ -4595,7 +4804,7 @@ else:
                             if is_leave_selected and len(selected_ui_labels) > 1:
                                 st.error("❌ अवकाश हेतु एक बार में केवल 1 ही कर्मी चुना जा सकता है।")
                                 validation_passed = False
-                                if form_duty_main == "अन्य ड्यूटी":
+                                if form_duty_main in {"अन्य ड्यूटी", "रात्रि गश्त", "पिकेट/गश्त", "आकस्मिक ड्यूटी"}:
                                  if any_duty_end_dt_full <= any_duty_start_dt_full:
                                     st.error("❌ समाप्ति दिनांक/समय, प्रारम्भ दिनांक/समय के बाद का होना चाहिए।")
                                     validation_passed = False
@@ -5818,6 +6027,13 @@ else:
 
             st.markdown("---")
             st.markdown(f"##### 📋 {assigned_thana} - वर्तमान समस्त कर्मी सूची")
+
+            # ✅ नई सुविधा: PNO/नाम से कर्मी खोजें
+            th_staff_search_col1, th_staff_search_col2 = st.columns(2)
+            with th_staff_search_col1:
+                th_staff_search_pno = st.text_input("🔍 PNO से खोजें", "", key="th_staff_search_pno_v1").strip()
+            with th_staff_search_col2:
+                th_staff_search_name = st.text_input("🔍 नाम से खोजें", "", key="th_staff_search_name_v1").strip()
  
             conn_view = get_db_connection()
             if conn_view is not None:
@@ -5835,13 +6051,22 @@ else:
                     """, conn_view, params=[assigned_thana])
                     conn_view.close()
 
+                    if th_staff_search_pno:
+                        df_thana_staff = df_thana_staff[
+                            df_thana_staff['PNO नंबर'].astype(str).str.contains(th_staff_search_pno, case=False, na=False)
+                        ]
+                    if th_staff_search_name:
+                        df_thana_staff = df_thana_staff[
+                            df_thana_staff['नाम'].astype(str).str.contains(th_staff_search_name, case=False, na=False)
+                        ]
+
                     if not df_thana_staff.empty:
                         df_thana_staff['नामित ड्यूटी प्रकार'] = df_thana_staff['नामित ड्यूटी प्रकार'].fillna("—")
                         df_thana_staff['पारी (दिन/रात्रि)'] = df_thana_staff['पारी (दिन/रात्रि)'].fillna("—")
-                        st.info(f"📊 **{assigned_thana}** में कुल **{len(df_thana_staff)}** कर्मी पंजीकृत हैं।")
+                        st.info(f"📊 **{assigned_thana}** में कुल **{len(df_thana_staff)}** कर्मी मिले।")
                         st.dataframe(df_thana_staff.reset_index(drop=True), use_container_width=True)
                     else:
-                        st.warning(f"⚠️ {assigned_thana} में अभी कोई कर्मी पंजीकृत नहीं है।")
+                        st.warning(f"⚠️ {assigned_thana} में खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
                 except Exception as e_view:
                     st.error(f"कर्मी सूची लोड त्रुटि: {e_view}")
                     if conn_view.is_connected():
@@ -7151,4 +7376,55 @@ else:
                                     st.error(f"वापसी दर्ज करने में त्रुटि: {e_ret_save}")
                                     if conn_ret_save.is_connected():
                                         conn_ret_save.close()
+                                # =====================================================================
+        # THANA TAB 10: कर्मी मास्टर खोज (समस्त जनपद)
+        # =====================================================================
+        elif thana_selected_nav == "tab10":
+            st.markdown("### 🔍 कर्मी मास्टर खोज (समस्त जनपद)")
+            st.caption("ℹ️ यह पूरे जनपद (सभी थानों) में PNO या नाम से कर्मी खोजता है — सिर्फ़ देखने हेतु।")
+
+            mst_c1, mst_c2 = st.columns(2)
+            with mst_c1:
+                mst_search_pno = st.text_input("🔢 PNO से खोजें", "", key="th_mst_search_pno").strip()
+            with mst_c2:
+                mst_search_name = st.text_input("👤 नाम से खोजें", "", key="th_mst_search_name").strip()
+
+            if st.button("🔍 खोजें", type="primary", use_container_width=True, key="th_mst_search_btn"):
+                if not mst_search_pno and not mst_search_name:
+                    st.warning("⚠️ कृपया PNO या नाम में से कम से कम एक भरें।")
+                else:
+                    conn_mst = get_db_connection()
+                    if conn_mst is not None:
+                        try:
+                            q_mst = """
+                                SELECT e.pno_number AS 'PNO', e.emp_name AS 'नाम', e.designation AS 'पदनाम',
+                                       e.Thana AS 'थाना', d.district_name AS 'जनपद', e.mobile_number AS 'मोबाइल नंबर'
+                                FROM employees e
+                                LEFT JOIN thanas t ON t.thana_name = e.Thana
+                                LEFT JOIN districts d ON t.district_id = d.id
+                                WHERE 1=1
+                            """
+                            mst_params = []
+                            if mst_search_pno:
+                                q_mst += " AND e.pno_number LIKE %s"
+                                mst_params.append(f"%{mst_search_pno}%")
+                            if mst_search_name:
+                                q_mst += " AND e.emp_name LIKE %s"
+                                mst_params.append(f"%{mst_search_name}%")
+                            q_mst += " ORDER BY d.district_name, e.Thana, e.emp_name"
+
+                            df_mst = pd.read_sql(q_mst, conn_mst, params=mst_params)
+                            conn_mst.close()
+
+                            if df_mst.empty:
+                                st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
+                            else:
+                                df_mst['मोबाइल नंबर'] = df_mst['मोबाइल नंबर'].fillna("N/A")
+                                df_mst.insert(0, 'क्रम सं.', range(1, len(df_mst) + 1))
+                                st.success(f"✅ कुल {len(df_mst)} कर्मी मिले।")
+                                st.dataframe(df_mst, use_container_width=True, hide_index=True)
+                        except Exception as e_mst:
+                            st.error(f"खोज त्रुटि: {e_mst}")
+                            if conn_mst.is_connected():
+                                conn_mst.close()
 # Done
