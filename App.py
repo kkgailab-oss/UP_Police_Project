@@ -28,7 +28,17 @@ from auth_helpers import (
     get_districts_for_range, get_districts_for_zone,
     get_ranges_for_zone, is_range_functional
 )
- 
+
+# ✅ नई सुविधा: मास्टर सूचियाँ (थाना/जनपद) व्यावहारिक रूप से नहीं बदलतीं —
+# इन्हें 10 मिनट के लिए कैश करना सुरक्षित है, ड्यूटी डेटा पर कोई असर नहीं
+@st.cache_data(ttl=600)
+def get_cached_thana_list():
+    return get_all_thanas_across_districts()
+
+@st.cache_data(ttl=600)
+def get_cached_district_list():
+    return get_district_list()
+
 warnings.filterwarnings("ignore", category=UserWarning)
 warnings.filterwarnings("ignore", category=FutureWarning)
  
@@ -61,16 +71,23 @@ def style_summary_crosstab(df, header_bg="#FFD700", header_text="#002147", cell_
                         lambda v: (v + '; ' if v else '') + 'background-color:#FFECB3; font-weight:bold; color:#8B0000;'
                     )
         return styles
+    # ✅ FIX: पहले table पर width:100% फ़ोर्स था, जिससे कॉलम बेवजह चौड़े होकर
+    # नंबर के इर्द-गिर्द बड़ा खाली गैप दिखा रहे थे। अब table अपने कंटेंट के
+    # अनुसार ही (auto) चौड़ी बनेगी, padding व font भी थोड़ा कॉम्पैक्ट किया — 
+    # ताकि समरी टेबल सुगठित (compact) व साफ़-सुथरी दिखे, न कि फैली हुई।
     styler = (
         df.style
         .apply(_highlight_total, axis=None)
         .set_table_styles([
             {'selector': 'th', 'props': [('background-color', header_bg), ('color', header_text),
-                                          ('font-weight', 'bold'), ('border', '2px solid #FFFFFF'),
-                                          ('text-align', 'center'), ('padding', '8px'), ('font-size', '15px')]},
-            {'selector': 'td', 'props': [('border', '2px solid #B0B0B0'), ('text-align', 'center'),
-                                          ('padding', '7px'), ('color', '#000000'), ('font-size', '15px')]},
-            {'selector': 'table', 'props': [('border-collapse', 'collapse'), ('width', '100%')]},
+                                          ('font-weight', 'bold'), ('border', '1px solid #FFFFFF'),
+                                          ('text-align', 'center'), ('padding', '4px 10px'),
+                                          ('font-size', '13px'), ('white-space', 'nowrap')]},
+            {'selector': 'td', 'props': [('border', '1px solid #B0B0B0'), ('text-align', 'center'),
+                                          ('padding', '4px 10px'), ('color', '#000000'),
+                                          ('font-size', '13px'), ('white-space', 'nowrap')]},
+            {'selector': 'table', 'props': [('border-collapse', 'collapse'), ('width', 'auto'),
+                                             ('table-layout', 'auto')]},
         ])
         .set_properties(**{'background-color': cell_bg})
     )
@@ -505,6 +522,7 @@ def is_duty_conflicting_with_existing(existing_duty_date, existing_duty_details,
 
 # ✅ नई सुविधा: किसी थाने के लिए उपलब्ध समस्त "नामित ड्यूटी प्रकार" (स्थायी 3 + थाना-विशिष्ट
 # कस्टम) की सूची लौटाता है — इसी सूची से "कर्मी जोड़ें" ड्रॉपडाउन और Excel रोटेशन दोनों काम करेंगे।
+@st.cache_data(ttl=30)
 def get_designated_duty_type_options(thana_name):
     custom_types = []
     conn_ddt = get_db_connection()
@@ -580,7 +598,35 @@ def update_weekly_off_cycle(thana_name, pno_number, emp_name, rank_name, duty_da
             if conn_wo.is_connected():
                 conn_wo.close()
         except Exception:
-            pass   
+            pass
+
+# ✅ नई सुविधा: यदि किसी कर्मी का पहले से तय साप्ताहिक अवकाश (weekly_off_date)
+# आने वाली 'from_date' (अवकाश/गैर हाजिर/निलम्बित शुरू होने की तारीख़) पर या उसके
+# बाद है, तो उसे weekly_off_tracking से हटा दिया जाता है — ताकि बीच में अवकाश आने
+# पर पुराना चक्र स्वतः रद्द हो जाए। दोबारा ड्यूटी पर आने पर लगातार 6 नए दिन पूरे
+# होने पर ही अगला साप्ताहिक अवकाश-चक्र फिर से शुरू होगा (पुराना progress नहीं गिनेगा)।
+def cancel_upcoming_weekly_off_if_needed(thana_name, pno_number, from_date):
+    pno_clean = norm_pno(pno_number)
+    conn_cwo = get_db_connection()
+    if conn_cwo is None:
+        return
+    try:
+        cursor_cwo = conn_cwo.cursor()
+        cursor_cwo.execute("SET NAMES utf8mb4;")
+        cursor_cwo.execute("""
+            DELETE FROM weekly_off_tracking
+            WHERE thana_name = %s AND pno_number = %s AND weekly_off_date >= %s
+        """, [thana_name, pno_clean, from_date])
+        conn_cwo.commit()
+        cursor_cwo.close()
+        conn_cwo.close()
+    except Exception:
+        try:
+            if conn_cwo.is_connected():
+                conn_cwo.close()
+        except Exception:
+            pass
+
 # =============================================================================
 # चरण 1: पोर्टल पेज कॉन्फ़िगरेशन
 # =============================================================================
@@ -616,10 +662,23 @@ st.markdown("""
     section[data-testid="stSidebar"] {
         min-width: 280px;
     }
+    /* ✅ नई सुविधा: हर पेज (लॉगिन पेज सहित तथा लॉगिन के बाद के सभी पेज) के मुख्य
+    कंटेंट-क्षेत्र के चारों ओर एक हल्का, सुरुचिपूर्ण (elegant) बॉर्डर — ताकि पेज
+    "बोरिंग/खाली" न दिखें। .block-container Streamlit के हर पेज का मुख्य रैपर
+    होता है, इसलिए यहाँ एक जगह बदलाव करने से पूरे पोर्टल में अपने-आप लागू हो
+    जाएगा — किसी अलग पेज या टैब में अलग से कुछ नहीं करना पड़ेगा। */
     .block-container {
         padding-top: 1.5rem !important;
         padding-bottom: 2rem !important;
         max-width: 96% !important;
+        margin-top: 12px !important;
+        margin-bottom: 12px !important;
+        border: 2px solid #002147 !important;
+        border-radius: 14px !important;
+        background-color: #f7f2e7 !important;
+        box-shadow: 0 3px 10px rgba(0,33,71,0.15) !important;
+        padding-left: 1.8rem !important;
+        padding-right: 1.8rem !important;
     }
     h1, h2:not([style*="color"]), h3, h4, h5, h6 {
         color: #000000 !important;
@@ -692,6 +751,26 @@ st.markdown("""
     [data-testid="stForm"] {
         background-color: #fcfdfe !important;
         border: 2px solid #002147 !important;
+    }
+    /* ✅ नई सुविधा: हर पेज पर दो सेक्शन/लाइन के बीच जो बड़ा खाली स्पेस अपने-आप आ
+    जाता है (Streamlit का डिफ़ॉल्ट vertical gap), उसे कॉम्पैक्ट करना — ताकि पेज
+    ज़्यादा भरा-भरा व साफ़ दिखे, बीच में बेवजह खाली जगह न दिखे। यह भी एक ही जगह
+    से पूरे पोर्टल (हर टैब, हर पेज) पर अपने-आप लागू होगा। */
+    div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"] {
+        margin-bottom: 0.35rem !important;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        gap: 0.35rem !important;
+    }
+    hr {
+        margin-top: 0.5rem !important;
+        margin-bottom: 0.5rem !important;
+    }
+    div[data-testid="stMarkdownContainer"] p {
+        margin-bottom: 0.3rem !important;
+    }
+    div[data-testid="stVerticalBlock"] {
+        gap: 0.5rem !important;
     }
         </style></style>
     <div style="position:fixed; bottom:0; left:0; width:100%; background-color:#002147;
@@ -972,11 +1051,11 @@ fix_pno_float_format()
 # =============================================================================
 # चरण 3: मास्टर डेटा सूचियाँ
 # =============================================================================
-THANA_LIST = get_all_thanas_across_districts()
+THANA_LIST = get_cached_thana_list()
 # =============================================================================
 # ✅ नई सुविधा: लॉगिन पेज हेतु जनपद → सर्किल → थाना कैस्केडिंग चयन डेटा
 # =============================================================================
-DISTRICT_LIST = ["-- कृपया अपना जनपद चुनें --"] + get_district_list()
+DISTRICT_LIST = ["-- कृपया अपना जनपद चुनें --"] + get_cached_district_list()
  
 SPECIAL_DUTY_TYPES = [
     "कृपया विशेष ड्यूटी का चयन करें",
@@ -1270,6 +1349,10 @@ if not st.session_state.logged_in:
                                     st.session_state.user_id = user_info["user_id"]
                                     st.session_state.must_change_password = user_info["must_change_password"]
                                     st.session_state.assigned_thana_from_db = user_info["thana_name"]
+                                    # ✅ नई सुविधा: जनपद-नाम भी सेशन में सेव — ताकि लॉगिन के बाद
+                                    # वाले हेडर में सिर्फ इसी जनपद व थाने का नाम दिखे, "बलरामपुर
+                                    # पुलिस पोर्टल" जैसा हार्डकोडेड नाम न आए।
+                                    st.session_state.assigned_district_from_db = selected_district
                                     st.success("✅ क्रेडेंशियल्स सत्यापित! सुरक्षित सत्र प्रारंभ हो रहा है...")
                                     time.sleep(0.6)
                                     st.rerun()
@@ -1322,7 +1405,26 @@ else:
         st.stop()
     col_main_title, col_refresh_panel, col_logout_panel = st.columns([7, 1.5, 1.5])
     with col_main_title:
-        st.markdown("### <span style='color:#002147;'>🚓बलरामपुर पुलिस ड्यूटी पोर्टल यू0पी0</span>", unsafe_allow_html=True)
+        # ✅ FIX: पहले यह हेडर हमेशा "बलरामपुर पुलिस ड्यूटी पोर्टल" ही दिखाता था —
+        # चाहे किसी भी जनपद/परिक्षेत्र/जोन/थाने का यूज़र लॉगिन करे। अब यह भूमिका
+        # (role) के अनुसार डायनामिक है — सिर्फ HQ मास्टर लॉगिन में यह स्थिर नाम
+        # दिखेगा; बाकी सभी (थाना/जनपद-HQ/परिक्षेत्र/जोन/सर्किल) में सिर्फ उनके
+        # अपने जनपद/परिक्षेत्र/जोन/थाने का नाम दिखेगा — "बलरामपुर पुलिस पोर्टल"
+        # शब्द नहीं आएगा। नीचे मार्की (स्क्रॉलिंग पट्टी) जान-बूझकर नहीं बदली गई।
+        if st.session_state.user_role == "hq_master":
+            portal_header_text = "🚓बलरामपुर पुलिस ड्यूटी पोर्टल यू0पी0"
+        elif st.session_state.get("hierarchy_role") in ("district_hq", "range_hq", "zone_hq"):
+            portal_header_text = f"🚓{st.session_state.hierarchy_scope_name} पुलिस ड्यूटी पोर्टल"
+        elif st.session_state.user_role in CIRCLE_MAPPING:
+            portal_header_text = f"🚓{CIRCLE_MAPPING.get(st.session_state.user_role, '')} पुलिस ड्यूटी पोर्टल"
+        else:
+            _header_district = st.session_state.get("assigned_district_from_db") or "बलरामपुर"
+            _header_thana = (
+                st.session_state.get("assigned_thana_from_db")
+                or THANA_MAPPING.get(st.session_state.user_role, "")
+            )
+            portal_header_text = f"🚓{_header_district} पुलिस — {_header_thana}"
+        st.markdown(f"### <span style='color:#002147;'>{portal_header_text}</span>", unsafe_allow_html=True)
     with col_refresh_panel:
         # ✅ नई सुविधा: बिना लॉगआउट किए तुरंत ताज़ा डेटा — चूंकि कहीं भी caching
         # (st.cache_data) इस्तेमाल नहीं है, इसलिए सिर्फ rerun करने से हर जगह
@@ -2152,10 +2254,38 @@ else:
                         df_busy_emp = pd.read_sql(q_busy_emp, conn, params=[hq_auto_date])
                         conn.close()
  
+                        # ✅ FIX: यहाँ भी समय-समाप्ति (expiry) जाँच जोड़ी — बीता हुआ समय
+                        # busy नहीं गिना जाएगा, बल्कि hq_just_freed_pnos में जाएगा।
+                        import re as _re_hq_auto
                         busy_dict_map = {}
+                        hq_just_freed_pnos = set()
                         if not df_busy_emp.empty:
                             df_busy_emp['pno_c'] = df_busy_emp['pno_number'].astype(str).str.strip()
-                            busy_dict_map = dict(zip(df_busy_emp['pno_c'], df_busy_emp['duty_details']))
+                            for _, br_hq in df_busy_emp.iterrows():
+                                pk_hq = br_hq['pno_c']
+                                duty_str_hq = str(br_hq['duty_details'] or "")
+                                end_dt_hq_a = None
+                                full_m_hq_a = _re_hq_auto.findall(
+                                    r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', duty_str_hq
+                                )
+                                if full_m_hq_a:
+                                    last_d_hqa, last_t_hqa = full_m_hq_a[-1]
+                                    try:
+                                        end_dt_hq_a = datetime.strptime(f"{last_d_hqa} {last_t_hqa}", "%d-%m-%Y %H:%M")
+                                    except Exception:
+                                        end_dt_hq_a = None
+                                else:
+                                    time_only_hqa = _re_hq_auto.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', duty_str_hq)
+                                    if time_only_hqa:
+                                        lh_hqa, lm_hqa = time_only_hqa[-1]
+                                        try:
+                                            end_dt_hq_a = datetime.combine(hq_auto_date, dt_module.time(int(lh_hqa), int(lm_hqa)))
+                                        except Exception:
+                                            end_dt_hq_a = None
+                                if end_dt_hq_a is not None and end_dt_hq_a < datetime.now():
+                                    hq_just_freed_pnos.add(pk_hq)
+                                    continue
+                                busy_dict_map[pk_hq] = br_hq['duty_details']
  
                         if not df_all_th_emp.empty:
                             df_all_th_emp['PNO_Clean'] = df_all_th_emp['pno_number'].astype(str).str.strip()
@@ -2270,7 +2400,16 @@ else:
                                         conn = get_db_connection()
                                         cursor = conn.cursor()
                                         df_pool_final = df_all_th_emp[df_all_th_emp['PNO_Clean'].isin(st.session_state.master_selected_pnos_final)].copy()
-                                        df_shuffled = df_pool_final.sample(frac=1).reset_index(drop=True)
+                                        # ✅ FIX: "अभी-अभी टाइम-ओवर से फ्री हुए" कर्मियों को
+                                        # प्राथमिकता में सबसे नीचे रखें (HQ ऑटो-ड्यूटी में भी)।
+                                        df_pool_final['just_freed_flag'] = df_pool_final['PNO_Clean'].apply(
+                                            lambda p: p in hq_just_freed_pnos
+                                        )
+                                        df_shuffled = (
+                                            df_pool_final.sample(frac=1)
+                                            .sort_values(by='just_freed_flag', kind='stable')
+                                            .reset_index(drop=True)
+                                        )
                                         success_alloc_count = 0
                                         for target_pt in st.session_state.duty_points_list:
                                             p_name_raw = target_pt["name"]
@@ -2495,8 +2634,10 @@ else:
                             "साप्ताहिक अवकाश दिनांक": df_hq_wo_today['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
                         })
                         df_hq_wo_display.insert(0, 'क्रम सं.', range(1, len(df_hq_wo_display) + 1))
-                        st.dataframe(df_hq_wo_display, use_container_width=True, hide_index=True)
-                        df_hq_wo_display.insert(0, 'क्रम सं.', range(1, len(df_hq_wo_display) + 1))
+                        # ✅ FIX: पहले यहाँ 'क्रम सं.' कॉलम 2 बार जुड़ रहा था और
+                        # st.dataframe() भी 2 बार (एक प्लेन + एक रंगीन) कॉल हो रहा था —
+                        # जिससे सूची दो बार दिखती थी और नंबरिंग भी गड़बड़ हो जाती थी।
+                        # अब सिर्फ नीचे वाली रंगीन (हाइलाइटेड) टेबल ही एक बार दिखेगी।
                         # ✅ नई सुविधा: "साप्ताहिक अवकाश दिनांक" कॉलम को हरे रंग में हाइलाइट
                         # करना — ताकि उस ख़ास तारीख़ पर तुरंत ध्यान जाए (थाना Tab8 जैसा ही)।
                         def _highlight_hq_wo_date_col(df_wo_style):
@@ -4373,13 +4514,27 @@ else:
                                             t_meta_special['emp_name'], t_meta_special['designation'],
                                             leave_from_val_special, leave_to_val_special
                                         ])
-                                        # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — विशेष ड्यूटी की
-                                        # सूची में कहीं भी "अवकाश/गैर हाजिर/निलम्बित" नहीं है, इसलिए
-                                        # यहाँ बिना किसी शर्त के लागू होगा।
-                                        update_weekly_off_cycle(
-                                            assigned_thana, t_pno_special, t_meta_special['emp_name'],
-                                            t_meta_special['designation'], special_date, full_duty_string
-                                        )
+                                        # ✅ FIX: पहले यहाँ खुली (open-ended) ड्यूटी — विवेचना/खेलकूद/
+                                        # सम्बद्धता/अन्य जगह — में भी 6-दिन का चक्र "प्रस्थान" वाली
+                                        # तारीख़ से गिनना शुरू हो जाता था, जबकि कर्मी थाने में मौजूद
+                                        # ही नहीं होता। अब: (क) यदि यह खुली ड्यूटी है और वापसी अभी
+                                        # अनिश्चित है, तो चक्र बिल्कुल शुरू नहीं होगा — यह "🔙 वापसी
+                                        # दर्ज करें" टैब में वापसी दर्ज होने पर ही शुरू होगा।
+                                        # (ख) यदि वापसी की तारीख़ अभी से पता है, तो चक्र उसी वापसी-
+                                        # तारीख़ से गिना जाएगा, प्रस्थान-तारीख़ से नहीं। बाकी सभी
+                                        # (गैर-open-ended) विशेष ड्यूटी पर पहले जैसा ही व्यवहार रहेगा।
+                                        if is_open_ended_duty:
+                                            if open_ended_return_known == "हाँ (दिनांक/समय पता है)" and open_ended_return_dt:
+                                                update_weekly_off_cycle(
+                                                    assigned_thana, t_pno_special, t_meta_special['emp_name'],
+                                                    t_meta_special['designation'], open_ended_return_dt.date(), full_duty_string
+                                                )
+                                            # ✅ वापसी अभी अनिश्चित — चक्र यहाँ शुरू नहीं होगा (आगे tab9 में होगा)
+                                        else:
+                                            update_weekly_off_cycle(
+                                                assigned_thana, t_pno_special, t_meta_special['emp_name'],
+                                                t_meta_special['designation'], special_date, full_duty_string
+                                            )
                                         inserted_counter_special += 1
 
                                     conn_save_special.commit()
@@ -4920,6 +5075,12 @@ else:
                                                 if not t_pno:
                                                     continue
                                                 t_meta = pno_to_data_map[t_pno]
+
+                                                # ✅ नई सुविधा: यदि यह कर्मी अवकाश (किसी भी प्रकार) पर जा रहा
+                                                # है और उसका पहले से कोई साप्ताहिक अवकाश अवकाश-शुरुआत की
+                                                # तारीख़ पर या उसके बाद तय था, तो वह पुराना चक्र रद्द हो जाएगा।
+                                                if lf and lt:
+                                                    cancel_upcoming_weekly_off_if_needed(assigned_thana, t_pno, lf)
  
                                                 if lf and lt:
                                                     current_d = lf
@@ -4964,6 +5125,11 @@ else:
                                                             assigned_thana, t_pno, t_meta['emp_name'],
                                                             t_meta['designation'], form_date, full_duty_string
                                                         )
+                                                    elif form_duty_main in ["गैर हाजिर", "निलम्बित"]:
+                                                        # ✅ नई सुविधा: गैर हाजिर/निलम्बित होने पर भी — यदि
+                                                        # पहले से कोई साप्ताहिक अवकाश इस तारीख़ पर या उसके बाद
+                                                        # तय था, तो वह पुराना चक्र रद्द हो जाएगा।
+                                                        cancel_upcoming_weekly_off_if_needed(assigned_thana, t_pno, form_date)
                                                 inserted_counter += 1
  
                                             conn.commit()
@@ -5311,10 +5477,38 @@ else:
                     )
                     conn_nafri.close()
  
+                    # ✅ FIX: अब समय-समाप्ति (expiry) भी जाँची जाएगी — जिस कर्मी की
+                    # ड्यूटी/अवकाश का समय बीत चुका है, वह अब busy नहीं गिना जाएगा।
+                    # ऐसे कर्मियों को अलग सेट में रखेंगे ताकि ऑटो-ड्यूटी में उन्हें
+                    # प्राथमिकता में सबसे नीचे रखा जा सके (नीचे "जगह 2" देखें)।
+                    import re as _re_nafri
                     l_busy_map = {}
+                    l_just_freed_pnos = set()
                     if not df_l_busy.empty:
                         for _, br in df_l_busy.iterrows():
                             pk = norm_pno(br['pno_number'])
+                            duty_str = str(br['duty_details'] or "")
+                            end_dt_nafri = None
+                            full_m_nafri = _re_nafri.findall(
+                                r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', duty_str
+                            )
+                            if full_m_nafri:
+                                last_d_nf, last_t_nf = full_m_nafri[-1]
+                                try:
+                                    end_dt_nafri = datetime.strptime(f"{last_d_nf} {last_t_nf}", "%d-%m-%Y %H:%M")
+                                except Exception:
+                                    end_dt_nafri = None
+                            else:
+                                time_only_nafri = _re_nafri.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', duty_str)
+                                if time_only_nafri:
+                                    lh_nf, lm_nf = time_only_nafri[-1]
+                                    try:
+                                        end_dt_nafri = datetime.combine(local_auto_date, dt_module.time(int(lh_nf), int(lm_nf)))
+                                    except Exception:
+                                        end_dt_nafri = None
+                            if end_dt_nafri is not None and end_dt_nafri < datetime.now():
+                                l_just_freed_pnos.add(pk)
+                                continue
                             l_busy_map[pk] = {
                                 'duty': br['duty_details'],
                                 'leave_from': br['leave_from'],
@@ -5379,7 +5573,14 @@ else:
                             )
  
                             df_free = pd.DataFrame(l_free_pool)
-                            grouped_free = df_free.groupby('designation')
+                            # ✅ FIX: "अभी-अभी टाइम-ओवर से फ्री हुए" कर्मियों को हर पद-समूह
+                            # में सबसे नीचे रखें — मैनुअल ड्यूटी में तो सब दिखेंगे ही, पर
+                            # ऑटो-ड्यूटी में इनकी बारी सबसे आखिर में आएगी (नीचे जगह 3 देखें)।
+                            df_free['just_freed_flag'] = df_free['PNO_Clean'].apply(
+                                lambda p: p in l_just_freed_pnos
+                            )
+                            df_free = df_free.sort_values(by='just_freed_flag', kind='stable').reset_index(drop=True)
+                            grouped_free = df_free.groupby('designation', sort=False)
  
                             designation_tab_labels = ["👉 पद चुनें"] + [
                                 f"👮 {designation} ({len(group)})" for designation, group in grouped_free
@@ -5443,7 +5644,18 @@ else:
                                         cursor_auto.execute("SET NAMES utf8mb4;")
  
                                         df_l_pool = df_l_all[df_l_all['PNO_Clean'].isin(th_final_selected_pnos)].copy()
-                                        df_l_shuffled = df_l_pool.sample(frac=1).reset_index(drop=True)
+                                        # ✅ FIX: पहले सामान्य रैंडम शफल, फिर "अभी-अभी टाइम-ओवर से
+                                        # फ्री हुए" कर्मियों को नीचे धकेलें — ताकि ऑटो-ड्यूटी में पहले
+                                        # वही कर्मी चुने जाएँ जो कब से खाली हैं, और यह कर्मी सिर्फ
+                                        # तभी चुना जाए जब उस पद के बाकी सब कर्मी कम पड़ जाएँ।
+                                        df_l_pool['just_freed_flag'] = df_l_pool['PNO_Clean'].apply(
+                                            lambda p: p in l_just_freed_pnos
+                                        )
+                                        df_l_shuffled = (
+                                            df_l_pool.sample(frac=1)
+                                            .sort_values(by='just_freed_flag', kind='stable')
+                                            .reset_index(drop=True)
+                                        )
  
                                         l_success_counter = 0
                                         # ✅ FIX: अब थाना-विशिष्ट कस्टम नामित ड्यूटी प्रकार भी शामिल
@@ -5752,8 +5964,8 @@ else:
 
             # ✅ नई सुविधा: ऊपर वाले "नामित ड्यूटी प्रकार" ड्रॉपडाउन में नया कस्टम प्रकार जोड़ें
             st.markdown("---")
-            st.markdown("##### ➕ नई नामित ड्यूटी प्रकार जोड़ें (ऊपर वाले ड्रॉपडाउन में जुड़ेगी)")
-            st.caption("यहाँ जो नाम जोड़ेंगे, वह ऊपर 'नामित ड्यूटी प्रकार' ड्रॉपडाउन में आ जाएगा। फिर उस प्रकार में जितने कर्मी चाहें, कर्मी जोड़ते/एडिट करते समय असाइन कर दें।")
+            st.markdown("##### ➕ नई नामित ड्यूटी  स्थान जोड़ें (ऊपर वाले ड्रॉपडाउन में जुड़ेगी)")
+            st.caption("यहाँ जो नाम जोड़ेंगे, वह ऊपर 'नामित ड्यूटी स्थान' ड्रॉपडाउन में आ जाएगा। फिर उस प्रकार में जितने कर्मी चाहें, कर्मी जोड़ते/एडिट करते समय असाइन कर दें।")
 
             # ✅ FIX: सिर्फ session_state.pop() से Streamlit में हमेशा भरोसे से टेक्स्ट-बॉक्स
             # खाली नहीं होता — इसलिए बाकी फॉर्म्स (multiselect_key_counter) जैसा ही
@@ -6071,24 +6283,196 @@ else:
                     st.error(f"कर्मी सूची लोड त्रुटि: {e_view}")
                     if conn_view.is_connected():
                         conn_view.close()
- 
+
+            # ✅ नई सुविधा: कर्मी विवरण अपडेट (Edit) — PNO से खोजकर नाम/मोबाइल/पदनाम/
+            # नामित ड्यूटी प्रकार/पारी में से जो भी फ़ील्ड बदलनी हो, बदल सकते हैं।
+            # PNO खुद अपडेट नहीं होगा (वह primary identifier है) — बाकी सभी फ़ील्ड बदल सकते हैं।
+            st.markdown("---")
+            st.markdown("##### ✏️ कर्मी विवरण अपडेट करें")
+            st.info("ℹ️ PNO से कर्मी खोजें, फिर नाम/मोबाइल/पदनाम/नामित ड्यूटी प्रकार/पारी में से जो भी बदलना है, बदलकर सेव करें।")
+
+            UPDATE_SEARCH_KEY = "update_emp_pno_search_v1"
+            if st.session_state.get('_update_search_pending_clear', False):
+                st.session_state[UPDATE_SEARCH_KEY] = ""
+                st.session_state['_update_search_pending_clear'] = False
+
+            upd_col1, upd_col2 = st.columns([3, 1])
+            with upd_col1:
+                search_pno_update = st.text_input(
+                    "🔍 PNO नंबर से कर्मी खोजें (अपडेट हेतु)",
+                    placeholder="PNO दर्ज करें और खोजें बटन दबाएं",
+                    key=UPDATE_SEARCH_KEY
+                ).strip()
+            with upd_col2:
+                st.write("")
+                st.write("")
+                btn_search_update = st.button("🔍 खोजें", key="btn_search_update_emp", use_container_width=True)
+
+            if btn_search_update:
+                if not search_pno_update:
+                    st.warning("⚠️ कृपया PNO नंबर दर्ज करें!")
+                else:
+                    conn_srch_upd = get_db_connection()
+                    if conn_srch_upd is not None:
+                        try:
+                            cursor_srch_upd = conn_srch_upd.cursor()
+                            search_pno_clean_upd = norm_pno(search_pno_update)
+                            cursor_srch_upd.execute(
+                                "SELECT pno_number, emp_name, designation, Thana, mobile_number, designated_duty_type, shift_type "
+                                "FROM employees WHERE (pno_number = %s OR pno_number = %s) AND Thana = %s",
+                                [search_pno_clean_upd, search_pno_clean_upd + '.0', assigned_thana]
+                            )
+                            found_emp_upd = cursor_srch_upd.fetchone()
+                            cursor_srch_upd.close()
+
+                            if found_emp_upd:
+                                st.session_state['update_emp_data'] = {
+                                    'pno': found_emp_upd[0], 'name': found_emp_upd[1],
+                                    'designation': found_emp_upd[2], 'thana': found_emp_upd[3],
+                                    'mobile': found_emp_upd[4] if found_emp_upd[4] else "",
+                                    'designated_duty_type': found_emp_upd[5],
+                                    'shift_type': found_emp_upd[6]
+                                }
+                            else:
+                                st.error(f"❌ PNO '{search_pno_update}' इस थाने में नहीं मिला!")
+                                st.session_state.pop('update_emp_data', None)
+                        except Exception as e_srch_upd:
+                            st.error(f"खोज त्रुटि: {e_srch_upd}")
+                        finally:
+                            if conn_srch_upd.is_connected():
+                                conn_srch_upd.close()
+
+            if st.session_state.get('update_emp_data'):
+                emp_upd = st.session_state['update_emp_data']
+                st.markdown(f"""
+                <div style='background-color:#E3F2FD; border:2px solid #002147; border-radius:8px; padding:12px 15px; margin:10px 0;'>
+                    <b>👮 चयनित कर्मी:</b> {emp_upd['name']} | <b>PNO:</b> {emp_upd['pno']} (यह अपडेट नहीं होगा) | <b>थाना:</b> {emp_upd['thana']}
+                </div>
+                """, unsafe_allow_html=True)
+
+                dyn_ddt_options_upd = get_designated_duty_type_options(assigned_thana)
+                dyn_ddt_full_options_upd = ["-- लागू नहीं (सामान्य ड्यूटी हेतु) --"] + dyn_ddt_options_upd
+
+                UPDATE_DESIGNATION_LIST = [
+                    "थाना प्रभारी", "निरीक्षक", "प्रभारी निरीक्षक", "वरिष्ठ उप निरीक्षक", "उप निरीक्षक",
+                    "महिला उप निरीक्षक", "चौकी प्रभारी", "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी",
+                    "आरक्षी", "महिला आरक्षी", "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
+                    "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी", "पी0आर0डी0", "पी0आर0डी0(महिला)",
+                    "होमगार्ड", "होमगार्ड(महिला)", "अन्य", "चौकीदार"
+                ]
+                # ✅ मौजूदा पदनाम सूची में न हो तो भी टूटे नहीं — सूची में जोड़ दें
+                if emp_upd['designation'] not in UPDATE_DESIGNATION_LIST:
+                    UPDATE_DESIGNATION_LIST = [emp_upd['designation']] + UPDATE_DESIGNATION_LIST
+
+                uec1, uec2 = st.columns(2)
+                with uec1:
+                    upd_name = st.text_input("👤 कर्मी का नाम", value=emp_upd['name'], key="upd_emp_name_v1")
+                    upd_mobile = st.text_input("📱 मोबाइल नम्बर", value=emp_upd['mobile'], max_chars=10, key="upd_emp_mobile_v1")
+                with uec2:
+                    upd_designation = st.selectbox(
+                        "🎖️ पदनाम", UPDATE_DESIGNATION_LIST,
+                        index=UPDATE_DESIGNATION_LIST.index(emp_upd['designation']),
+                        key="upd_emp_designation_v1"
+                    )
+                    upd_shift = None
+                    if upd_designation in {"होमगार्ड", "पी0आर0डी0"}:
+                        shift_options_upd = ["-- चयन करें --", "दिन की ड्यूटी", "रात्रि की ड्यूटी"]
+                        current_shift_idx = (
+                            shift_options_upd.index(emp_upd['shift_type'])
+                            if emp_upd['shift_type'] in shift_options_upd else 0
+                        )
+                        upd_shift = st.selectbox(
+                            "⏰ ड्यूटी प्रकार (पारी) *", shift_options_upd,
+                            index=current_shift_idx, key="upd_emp_shift_v1"
+                        )
+
+                current_ddt_idx = (
+                    dyn_ddt_full_options_upd.index(emp_upd['designated_duty_type'])
+                    if emp_upd['designated_duty_type'] in dyn_ddt_full_options_upd else 0
+                )
+                upd_designated_duty = st.selectbox(
+                    "📋 ड्यूटी का स्थान (नामित ड्यूटी प्रकार)",
+                    dyn_ddt_full_options_upd, index=current_ddt_idx, key="upd_emp_ddt_v1"
+                )
+
+                upd_btn_col1, upd_btn_col2 = st.columns(2)
+                with upd_btn_col1:
+                    btn_save_update = st.button("💾 अपडेट सेव करें", type="primary", use_container_width=True, key="btn_save_emp_update_v1")
+                with upd_btn_col2:
+                    if st.button("✖ बंद करें (कुछ भी बदलें बिना)", key="btn_close_update_card", use_container_width=True):
+                        st.session_state.pop('update_emp_data', None)
+                        st.session_state['_update_search_pending_clear'] = True
+                        st.rerun()
+
+                if btn_save_update:
+                    if not upd_name.strip():
+                        st.error("❌ कृपया कर्मी का नाम खाली न छोड़ें!")
+                    elif upd_mobile.strip() and (not upd_mobile.strip().isdigit() or len(upd_mobile.strip()) != 10):
+                        st.error("❌ मोबाइल नंबर 10 अंकों का होना चाहिए!")
+                    elif upd_designation in {"होमगार्ड", "पी0आर0डी0"} and upd_shift == "-- चयन करें --":
+                        st.error("❌ होमगार्ड/पी0आर0डी0 हेतु कृपया 'ड्यूटी प्रकार (पारी)' — दिन/रात्रि — अवश्य चुनें!")
+                    else:
+                        conn_upd = get_db_connection()
+                        if conn_upd is not None:
+                            try:
+                                cursor_upd = conn_upd.cursor()
+                                cursor_upd.execute("SET NAMES utf8mb4;")
+                                final_ddt_val = (
+                                    upd_designated_duty if upd_designated_duty in dyn_ddt_options_upd else None
+                                )
+                                final_shift_val = (
+                                    upd_shift if upd_designation in {"होमगार्ड", "पी0आर0डी0"} and upd_shift in {"दिन की ड्यूटी", "रात्रि की ड्यूटी"}
+                                    else None
+                                )
+                                cursor_upd.execute("""
+                                    UPDATE employees
+                                    SET emp_name = %s, mobile_number = %s, designation = %s,
+                                        designated_duty_type = %s, shift_type = %s
+                                    WHERE pno_number = %s AND Thana = %s
+                                """, [
+                                    upd_name.strip(), upd_mobile.strip() or None, upd_designation,
+                                    final_ddt_val, final_shift_val, emp_upd['pno'], assigned_thana
+                                ])
+                                conn_upd.commit()
+                                cursor_upd.close()
+                                conn_upd.close()
+                                st.success(f"🎉 कर्मी **{upd_name.strip()}** (PNO: {emp_upd['pno']}) का विवरण सफलतापूर्वक अपडेट हो गया!")
+                                st.session_state.pop('update_emp_data', None)
+                                st.session_state['_update_search_pending_clear'] = True
+                                time.sleep(1.2)
+                                st.rerun()
+                            except Exception as e_upd:
+                                st.error(f"डेटाबेस अपडेट त्रुटि: {e_upd}")
+                                if conn_upd.is_connected():
+                                    conn_upd.close()
+
             st.markdown("---")
             st.markdown("##### 🔴 स्थानान्तरित / हटाए जाने वाले कर्मी")
             st.markdown("<p style='color:#cc0000;'>⚠️ <b>सावधान:</b> यह विकल्प केवल स्थानान्तरित या सेवामुक्त कर्मियों के लिए है।</p>", unsafe_allow_html=True)
  
+            # ✅ असली FIX (क्रैश/लॉगआउट की जड़): टेक्स्ट-बॉक्स बन जाने के बाद उसी run
+            # में उसकी session_state key को del/pop करना Streamlit में मना है —
+            # StreamlitAPIException फेंकता है, जिससे पूरा ऐप क्रैश होकर सेशन रीसेट हो
+            # जाता है (जो "लॉगआउट" जैसा दिखता है)। अब सही तरीका: बटन सिर्फ एक फ्लैग
+            # सेट करता है, और यहाँ — widget बनने से ठीक पहले — असली सफाई होती है।
+            REMOVE_SEARCH_KEY = "remove_emp_pno_search_v2"
+            if st.session_state.get('_remove_search_pending_clear', False):
+                st.session_state[REMOVE_SEARCH_KEY] = ""
+                st.session_state['_remove_search_pending_clear'] = False
+
             rem_col1, rem_col2 = st.columns([3, 1])
             with rem_col1:
                 search_pno_remove = st.text_input(
                     "🔍 PNO नंबर से कर्मी खोजें",
                     placeholder="PNO दर्ज करें और खोजें बटन दबाएं",
-                    key="remove_emp_pno_search"
+                    key=REMOVE_SEARCH_KEY
                 ).strip()
             with rem_col2:
                 st.write("")
                 st.write("")
                 btn_search_remove = st.button("🔍 खोजें", key="btn_search_remove_emp", use_container_width=True)
  
-            if btn_search_remove or search_pno_remove:
+            if btn_search_remove:
                 if not search_pno_remove:
                     st.warning("⚠️ कृपया PNO नंबर दर्ज करें!")
                 else:
@@ -6102,9 +6486,8 @@ else:
                                 [search_pno_clean, search_pno_clean + '.0', assigned_thana]
                             )
                             found_emp = cursor_srch.fetchone()
-                            conn_srch.close()
-                            conn_srch.close()
- 
+                            cursor_srch.close()
+
                             if found_emp:
                                 st.session_state['remove_emp_data'] = {
                                     'pno': found_emp[0], 'name': found_emp[1],
@@ -6116,6 +6499,10 @@ else:
                                 st.session_state.pop('remove_emp_data', None)
                         except Exception as e_srch:
                             st.error(f"खोज त्रुटि: {e_srch}")
+                        finally:
+                            # ✅ FIX: सिर्फ एक बार बंद — पहले यहाँ 2 बार close() लिखा था
+                            if conn_srch.is_connected():
+                                conn_srch.close()
  
             if st.session_state.get('remove_emp_data'):
                 emp = st.session_state['remove_emp_data']
@@ -6131,6 +6518,14 @@ else:
                     </table>
                 </div>
                 """, unsafe_allow_html=True)
+
+                # ✅ नई सुविधा: सिर्फ देखने आए थे, हटाना नहीं है — तो यह बटन दबाकर
+                # कार्ड व सर्च-बॉक्स दोनों तुरंत साफ़ हो जाएँगे (कर्मी सुरक्षित रहेगा)।
+                # FIX: अब widget-key सीधे नहीं छेड़ी — सिर्फ फ्लैग सेट किया है।
+                if st.button("✖ बंद करें (कार्ड हटाएं, कर्मी सुरक्षित रहेगा)", key="btn_close_remove_card", use_container_width=True):
+                    st.session_state.pop('remove_emp_data', None)
+                    st.session_state['_remove_search_pending_clear'] = True
+                    st.rerun()
  
                 confirm_remove = st.checkbox(
                     f"✅ मैं पुष्टि करता/करती हूँ कि **{emp['name']}** (PNO: {emp['pno']}) को हटाना है।",
@@ -6164,8 +6559,10 @@ else:
  
                                 if deleted_rows > 0:
                                     st.success(f"✅ कर्मी **{emp['name']}** को **{assigned_thana}** से सफलतापूर्वक हटाया गया।")
-                                    st.session_state.pop('remove_emp_pno_search', None)
+                                    # FIX: यहाँ भी सीधे widget-key नहीं छेड़ी — सिर्फ फ्लैग सेट
+                                    # किया, असली सफाई अगले run में widget बनने से पहले होगी।
                                     st.session_state.pop('remove_emp_data', None)
+                                    st.session_state['_remove_search_pending_clear'] = True
                                     time.sleep(1.5)
                                     st.rerun()
                                 else:
@@ -7249,7 +7646,9 @@ else:
                             "साप्ताहिक अवकाश दिनांक": df_wo_today['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
                         })
                         df_wo_today_display.insert(0, 'क्रम सं.', range(1, len(df_wo_today_display) + 1))
-                        st.dataframe(df_wo_today_display, use_container_width=True, hide_index=True)
+                        # ✅ FIX: पहले यहाँ 2 बार st.dataframe() (एक प्लेन + एक रंगीन)
+                        # कॉल हो रहा था — जिससे साप्ताहिक अवकाश सूची दो बार दिखती थी।
+                        # अब सिर्फ नीचे वाली रंगीन (हाइलाइटेड) टेबल ही दिखेगी।
                         # ✅ नई सुविधा: "साप्ताहिक अवकाश दिनांक" कॉलम को हरे रंग में हाइलाइट
                         # करना — ताकि उस ख़ास तारीख़ पर तुरंत ध्यान जाए।
                         def _highlight_wo_date_col(df_wo_style):
@@ -7281,7 +7680,8 @@ else:
                             "साप्ताहिक अवकाश दिनांक": df_wo_upcoming['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
                         })
                         df_wo_upcoming_display.insert(0, 'क्रम सं.', range(1, len(df_wo_upcoming_display) + 1))
-                        st.dataframe(df_wo_upcoming_display, use_container_width=True, hide_index=True)
+                        # ✅ FIX: यहाँ भी पहले 2 बार dataframe दिख रहा था — अब सिर्फ
+                        # नीचे वाली रंगीन (हाइलाइटेड) टेबल ही दिखेगी।
                         # ✅ नई सुविधा: यहाँ भी "साप्ताहिक अवकाश दिनांक" कॉलम हरे रंग में
                         styled_wo_upcoming = df_wo_upcoming_display.style.apply(_highlight_wo_date_col, axis=None)
                         try:
@@ -7369,6 +7769,12 @@ else:
                                     conn_ret_save.commit()
                                     cursor_ret_save.close()
                                     conn_ret_save.close()
+                                    # ✅ नई सुविधा: वापसी दर्ज होते ही, साप्ताहिक अवकाश का 6-दिन का
+                                    # चक्र अब "वापसी की तारीख़" से गिना जाएगा (प्रस्थान की तारीख़ से नहीं)।
+                                    update_weekly_off_cycle(
+                                        assigned_thana, ret_row['pno_number'], ret_row['emp_name'],
+                                        ret_row['rank_name'], ret_dt_final.date(), new_details_ret
+                                    )
                                     st.success(f"🎉 {ret_row['emp_name']} की वापसी दर्ज हो गई — अब यह कर्मी उपलब्ध सूची में है।")
                                     time.sleep(1.2)
                                     st.rerun()

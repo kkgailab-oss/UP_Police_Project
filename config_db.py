@@ -11,12 +11,12 @@ class DBConfig:
     DB_USER = "root"
 
     # Live credentials
-    DB_PASS = "Virajsri@2026"
-    DB_NAME = "balrampur_police"
+   # DB_PASS = "Virajsri@2026"
+   # DB_NAME = "balrampur_police"
 
     #Local credentials
-    # DB_PASS = "Virajsri2026"
-    # DB_NAME = "blr_police"
+    DB_PASS = "Virajsri2026"
+    DB_NAME = "blr_police"
 
 
 
