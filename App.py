@@ -57,7 +57,106 @@ def norm_pno(v):
         return str(int(float(s)))
     except Exception:
         return s
+    import re as _re_busy_shared
 
+def get_busy_employee_map(thana_list, target_date, conn=None):
+    import re as _re_busy_shared
+    if isinstance(thana_list, str):
+        thana_list = [thana_list]
+    if not thana_list:
+        return set(), {}, {}
+
+    own_conn = False
+    if conn is None:
+        conn = get_db_connection()
+        own_conn = True
+    if conn is None:
+        return set(), {}, {}
+
+    rows = []
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SET NAMES utf8mb4;")
+        format_strings = ','.join(['%s'] * len(thana_list))
+        yesterday = target_date - dt_module.timedelta(days=1)
+        query = f"""
+            SELECT DISTINCT pno_number, duty_details, duty_date, leave_from, leave_to
+            FROM duty_allocations
+            WHERE thana IN ({format_strings})
+            AND (
+                duty_date IN (%s, %s)
+                OR (
+                    leave_from IS NOT NULL AND leave_to IS NOT NULL
+                    AND leave_from <= %s AND leave_to >= %s
+                )
+            )
+        """
+        cursor.execute(query, list(thana_list) + [target_date, yesterday, target_date, target_date])
+        rows = cursor.fetchall()
+        cursor.close()
+    finally:
+        if own_conn and conn.is_connected():
+            conn.close()
+
+    now_dt = datetime.now()
+    active_by_pno = {}
+
+    for r_pno, r_details, r_date, r_leave_from, r_leave_to in rows:
+        pno_c = norm_pno(r_pno)
+        text = str(r_details or "")
+        r_date_only = r_date.date() if isinstance(r_date, datetime) else r_date
+
+        if "वापसी दर्ज होना शेष" in text or (r_leave_to is not None and r_leave_to == date(2099, 12, 31)):
+            active_by_pno.setdefault(pno_c, []).append((r_date_only, text, r_leave_from, r_leave_to))
+            continue
+
+        end_dt_candidate = None
+        full_matches = _re_busy_shared.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', text)
+        if full_matches:
+            last_d, last_t = full_matches[-1]
+            try:
+                end_dt_candidate = datetime.strptime(f"{last_d} {last_t}", "%d-%m-%Y %H:%M")
+            except Exception:
+                end_dt_candidate = None
+        else:
+            time_only_matches = _re_busy_shared.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', text)
+            if time_only_matches and r_date_only:
+                last_h, last_m = time_only_matches[-1]
+                try:
+                    end_dt_candidate = datetime.combine(r_date_only, dt_module.time(int(last_h), int(last_m)))
+                except Exception:
+                    end_dt_candidate = None
+            elif r_leave_to:
+                end_dt_candidate = datetime.combine(r_leave_to, dt_module.time(23, 59))
+
+        if end_dt_candidate is not None and end_dt_candidate < now_dt:
+            continue
+
+        active_by_pno.setdefault(pno_c, []).append((r_date_only, text, r_leave_from, r_leave_to))
+
+    busy_pnos = set(active_by_pno.keys())
+    busy_details_map = {}
+    leave_span_map = {}
+    for pno_c, entries in active_by_pno.items():
+        entries_sorted = sorted(entries, key=lambda x: (x[0] is None, x[0]))
+        unique_dates = sorted(set(d for d, _t, _lf, _lt in entries_sorted if d is not None))
+        if len(unique_dates) == 1:
+            date_label = unique_dates[0].strftime('%d-%m-%Y')
+        elif len(unique_dates) > 1:
+            date_label = " व ".join(d.strftime('%d-%m-%Y') for d in unique_dates)
+        else:
+            date_label = target_date.strftime('%d-%m-%Y')
+        detail_str = " | ".join(
+            f"{(d.strftime('%d-%m-%Y') if d else target_date.strftime('%d-%m-%Y'))}: {t}"
+            for d, t, _lf, _lt in entries_sorted
+        )
+        busy_details_map[pno_c] = f"दिनांक {date_label} — {detail_str}"
+        for _d, _t, lf, lt in entries_sorted:
+            if lf is not None or lt is not None:
+                leave_span_map[pno_c] = (lf, lt)
+                break
+
+    return busy_pnos, busy_details_map, leave_span_map
 # ✅ नई सुविधा: ड्यूटी सारांश बॉक्स को रंगीन/आकर्षक बनाने हेतु हेल्पर फंक्शन
 def style_summary_crosstab(df, header_bg="#FFD700", header_text="#002147", cell_bg="#FFFFFF", hide_index=False):
     def _highlight_total(data):
@@ -142,7 +241,7 @@ def render_colorful_summary_box(title_left, df_left, empty_msg_left, title_right
 # क्र0सं0 | कर्मी विवरण | <हर पद का कॉलम> — 4 पंक्तियाँ:
 # कुल उपलब्ध कर्मी / ड्यूटी में लगे / अवकाश पर गये / शेष कर्मी
 RANK_DISPLAY_ORDER = [
-    "निरीक्षक", "उप निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+    "प्रभारी निरीक्षक","निरीक्षक", "थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
     "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "महिला मुख्य आरक्षी",
     "आरक्षी", "महिला आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
     "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -1082,7 +1181,7 @@ SPECIAL_DUTY_TYPES = [
 ]
 
 DUTY_TYPES = [
-    "शांति व्यवस्था ड्यूटी (L&O)", "आकस्मिक ड्यूटी", "वीआईपी (VIP) – ड्यूटी","रात्रि गश्त","फुट पैट्रोलिंग / पैदल गश्त", "पिकेट/गश्त",
+    "शांति व्यवस्था ड्यूटी (L&O)", "आकस्मिक ड्यूटी","पहरा ड्यूटी", "वीआईपी (VIP) – ड्यूटी","रात्रि गश्त","फुट पैट्रोलिंग / पैदल गश्त", "पिकेट/गश्त",
     "सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी","रिजर्व ड्यूटी", "संतरी ड्यूटी", "कोर्ट ड्यूटी",
     "समन तामीला", "तफ्तीश/जांच", "चाइल्डकेयर अवकाश", "पितृत्व अवकाश",
     "मातृत्व अवकाश", "आकस्मिक अवकाश", "प्रसूति अवकाश", "उपार्जित अवकाश",
@@ -1156,10 +1255,6 @@ CIRCLE_MAPPING = {
 # =============================================================================
 # चरण 4: स्टेट मैनेजमेंट
 # =============================================================================
- 
-# =============================================================================
-# चरण 4: स्टेट मैनेजमेंट
-# =============================================================================
 if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
 if "user_role" not in st.session_state:
@@ -1208,7 +1303,7 @@ if not st.session_state.logged_in:
         st.session_state.hierarchy_direct_login = False
 
     with col_center:
-        st.markdown("<h1 style='color:#002147; margin-bottom:5px; text-align:center; font-size: 32px;'>🚨 उत्तर प्रदेश पुलिस</h1>", unsafe_allow_html=True)
+        st.markdown("<h1 style='color:#002147; margin-bottom:5px; text-align:center; font-size: 32px;'>🚨 जनपद बलरामपुर पुलिस, उत्तर प्रदेश</h1>", unsafe_allow_html=True)
         st.markdown("<h3 style='margin-top:0; color:#000000; text-align:center; margin-bottom:30px; font-size: 18px;'>दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग वेब पोर्टल</h3>", unsafe_allow_html=True)
 
         with st.container(border=True):
@@ -2057,7 +2152,7 @@ else:
                             # ✅ FIX: DESIGNATION_LIST यहाँ scope में उपलब्ध नहीं थी, इसलिए
                             # पूरी मान्य पद-सूची सीधे यहीं परिभाषित कर दी गई है।
                             FULL_DESIGNATION_LIST_FOR_DELETE = [
-                                "निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                                "प्रभारी निरीक्षक","निरीक्षक","थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
                                 "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी",
                                 "आरक्षी", "महिला आरक्षी", "महिला मुख्य आरक्षी",
                                 "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल", "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -2250,45 +2345,14 @@ else:
                         df_all_th_emp = pd.read_sql(q_all_th_emp, conn, params=[hq_auto_thana])
                         if not df_all_th_emp.empty:
                             df_all_th_emp['designation'] = df_all_th_emp['designation'].astype(str).str.strip()
-                        q_busy_emp = "SELECT pno_number, duty_details, thana FROM duty_allocations WHERE duty_date = %s"
-                        df_busy_emp = pd.read_sql(q_busy_emp, conn, params=[hq_auto_date])
+                        busy_pnos_hq_auto, busy_dict_map, _ = get_busy_employee_map(
+                            hq_auto_thana, hq_auto_date, conn=conn
+                        )
                         conn.close()
- 
-                        # ✅ FIX: यहाँ भी समय-समाप्ति (expiry) जाँच जोड़ी — बीता हुआ समय
-                        # busy नहीं गिना जाएगा, बल्कि hq_just_freed_pnos में जाएगा।
-                        import re as _re_hq_auto
-                        busy_dict_map = {}
                         hq_just_freed_pnos = set()
-                        if not df_busy_emp.empty:
-                            df_busy_emp['pno_c'] = df_busy_emp['pno_number'].astype(str).str.strip()
-                            for _, br_hq in df_busy_emp.iterrows():
-                                pk_hq = br_hq['pno_c']
-                                duty_str_hq = str(br_hq['duty_details'] or "")
-                                end_dt_hq_a = None
-                                full_m_hq_a = _re_hq_auto.findall(
-                                    r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', duty_str_hq
-                                )
-                                if full_m_hq_a:
-                                    last_d_hqa, last_t_hqa = full_m_hq_a[-1]
-                                    try:
-                                        end_dt_hq_a = datetime.strptime(f"{last_d_hqa} {last_t_hqa}", "%d-%m-%Y %H:%M")
-                                    except Exception:
-                                        end_dt_hq_a = None
-                                else:
-                                    time_only_hqa = _re_hq_auto.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', duty_str_hq)
-                                    if time_only_hqa:
-                                        lh_hqa, lm_hqa = time_only_hqa[-1]
-                                        try:
-                                            end_dt_hq_a = datetime.combine(hq_auto_date, dt_module.time(int(lh_hqa), int(lm_hqa)))
-                                        except Exception:
-                                            end_dt_hq_a = None
-                                if end_dt_hq_a is not None and end_dt_hq_a < datetime.now():
-                                    hq_just_freed_pnos.add(pk_hq)
-                                    continue
-                                busy_dict_map[pk_hq] = br_hq['duty_details']
  
                         if not df_all_th_emp.empty:
-                            df_all_th_emp['PNO_Clean'] = df_all_th_emp['pno_number'].astype(str).str.strip()
+                            df_all_th_emp['PNO_Clean'] = df_all_th_emp['pno_number'].apply(norm_pno)
                             free_pool_list = []
                             busy_pool_list = []
  
@@ -2466,7 +2530,7 @@ else:
             with rc4:
                 range_rank = st.selectbox(
                     "पदनाम फ़िल्टर",
-                    ["सभी पदनाम", "निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                    ["सभी पदनाम", "प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
                      "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "आरक्षी", "महिला आरक्षी",
                      "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
                      "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -3872,47 +3936,21 @@ else:
                         # ✅ FIX: अब duty_details व duty_date भी लाएँगे ताकि यह जाँचा जा सके
                         # कि ड्यूटी का निर्धारित समय बीत चुका है या नहीं — बीत चुका हो तो
                         # उस कर्मी को व्यस्त सूची में शामिल न करें (ऑटोमेटिक उपलब्ध सूची में वापसी)।
-                        import re as _re_sentry
-                        q_sentry_busy = """
-                            SELECT DISTINCT pno_number, duty_details, duty_date
-                            FROM duty_allocations
-                            WHERE thana = %s
-                            AND (
-                                duty_date IN (%s, %s)
-                                OR (
-                                    leave_from IS NOT NULL AND leave_to IS NOT NULL
-                                    AND (%s BETWEEN leave_from AND leave_to OR %s BETWEEN leave_from AND leave_to)
-                                )
-                            )
-                        """
-                        cursor_sentry.execute(
-                            q_sentry_busy,
-                            (assigned_thana, sentry_day1, sentry_day2, sentry_day1, sentry_day2)
+                        sentry_busy_pnos_d1, sentry_busy_details_d1, _ = get_busy_employee_map(
+                            assigned_thana, sentry_day1, conn=conn_sentry
                         )
-                        sentry_busy_pnos = set()
+                        sentry_busy_pnos_d2, sentry_busy_details_d2, _ = get_busy_employee_map(
+                            assigned_thana, sentry_day2, conn=conn_sentry
+                        )
+                        sentry_busy_pnos = sentry_busy_pnos_d1 | sentry_busy_pnos_d2
                         sentry_busy_details = {}
-                        for r_pno, r_details, r_date in cursor_sentry.fetchall():
-                            r_pno_clean = norm_pno(r_pno)
-                            end_dt_candidate = None
-                            full_dt_matches = _re_sentry.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details or "")
-                            if full_dt_matches:
-                                last_date_str, last_time_str = full_dt_matches[-1]
-                                try:
-                                    end_dt_candidate = datetime.strptime(f"{last_date_str} {last_time_str}", "%d-%m-%Y %H:%M")
-                                except Exception:
-                                    end_dt_candidate = None
-                            else:
-                                time_only_matches = _re_sentry.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details or "")
-                                if time_only_matches and r_date:
-                                    last_h, last_m = time_only_matches[-1]
-                                    try:
-                                        end_dt_candidate = datetime.combine(r_date, dt_module.time(int(last_h), int(last_m)))
-                                    except Exception:
-                                        end_dt_candidate = None
-                            if end_dt_candidate is not None and end_dt_candidate < datetime.now():
-                                continue
-                            sentry_busy_pnos.add(r_pno_clean)
-                            sentry_busy_details.setdefault(r_pno_clean, []).append((r_date, r_details))
+                        for pno_sd in sentry_busy_pnos:
+                            parts = []
+                            if pno_sd in sentry_busy_details_d1:
+                                parts.append((sentry_day1, sentry_busy_details_d1[pno_sd]))
+                            if pno_sd in sentry_busy_details_d2:
+                                parts.append((sentry_day2, sentry_busy_details_d2[pno_sd]))
+                            sentry_busy_details[pno_sd] = parts
                         cursor_sentry.close()
                         conn_sentry.close()
                         # ✅ FIX: यह सही गणना नीचे वाले "सामान्य उपलब्ध/व्यस्त" सेक्शन में
@@ -4061,19 +4099,16 @@ else:
                                             combined_timing_map_sentry[p_idx] = " | ".join(timing_parts_p)
 
                                         conflict_sentry = False
+                                        _sentry_recheck_busy_d1, _, _ = get_busy_employee_map(assigned_thana, sentry_day1, conn=conn_save_sentry)
+                                        _sentry_recheck_busy_d2, _, _ = get_busy_employee_map(assigned_thana, sentry_day2, conn=conn_save_sentry)
+                                        _sentry_recheck_busy = _sentry_recheck_busy_d1 | _sentry_recheck_busy_d2
                                         for p_idx in range(3):
                                             p_pno = sa['pnos'][p_idx]
-                                            for bucket_date in [sentry_day1, sentry_day2]:
-                                                cursor_save_sentry.execute("""
-                                                    SELECT emp_name FROM duty_allocations
-                                                    WHERE (pno_number = %s OR pno_number = %s) AND duty_date = %s
-                                                """, (p_pno, p_pno + '.0', bucket_date))
-                                                if cursor_save_sentry.fetchone():
-                                                    st.error(
-                                                        f"❌ कर्मी (PNO: {p_pno}) की {bucket_date.strftime('%d-%m-%Y')} "
-                                                        f"को ड्यूटी पहले से लगी है!"
-                                                    )
-                                                    conflict_sentry = True
+                                            if norm_pno(p_pno) in _sentry_recheck_busy:
+                                                st.error(
+                                                    f"❌ कर्मी (PNO: {p_pno}) की इस अवधि में ड्यूटी पहले से लगी है!"
+                                                )
+                                                conflict_sentry = True
 
                                         if not conflict_sentry:
                                             inserted_sentry_count = 0
@@ -4282,79 +4317,10 @@ else:
                         conn_filter_special.close()
                 elif conn_filter_special is not None:
                     try:
-                        cursor_filter_special = conn_filter_special.cursor()
-                        cursor_filter_special.execute("SET NAMES utf8mb4;")
-                        q_busy_special = """
-                            SELECT DISTINCT pno_number, duty_details, duty_date
-                            FROM duty_allocations
-                            WHERE thana = %s
-                        """
-                        cursor_filter_special.execute(q_busy_special, (assigned_thana,))
-                        import re as _re_special
-                        busy_duty_entries_special = {}
-                        for row in cursor_filter_special.fetchall():
-                            pno_k_special = norm_pno(row[0])
-                            existing_duty_date = row[2]
-                            existing_duty_details = row[1]
-
-                            # ✅ FIX: यदि इस ड्यूटी का निर्धारित समय (जैसे 20:00 अथवा 18:00)
-                            # वर्तमान समय से पहले ही बीत चुका है, तो कर्मी को व्यस्त सूची में
-                            # शामिल न करें — वह ऑटोमेटिक उपलब्ध/कर्मी सूची में वापस आ जाएगा।
-                            end_dt_candidate_special = None
-                            full_dt_matches_special = _re_special.findall(
-                                r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', existing_duty_details or ""
-                            )
-                            if full_dt_matches_special:
-                                last_date_str_sp, last_time_str_sp = full_dt_matches_special[-1]
-                                try:
-                                    end_dt_candidate_special = datetime.strptime(
-                                        f"{last_date_str_sp} {last_time_str_sp}", "%d-%m-%Y %H:%M"
-                                    )
-                                except Exception:
-                                    end_dt_candidate_special = None
-                            else:
-                                time_only_matches_special = _re_special.findall(
-                                    r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', existing_duty_details or ""
-                                )
-                                if time_only_matches_special and existing_duty_date:
-                                    last_h_sp, last_m_sp = time_only_matches_special[-1]
-                                    try:
-                                        end_dt_candidate_special = datetime.combine(
-                                            existing_duty_date, dt_module.time(int(last_h_sp), int(last_m_sp))
-                                        )
-                                    except Exception:
-                                        end_dt_candidate_special = None
-                            if end_dt_candidate_special is not None and end_dt_candidate_special < datetime.now():
-                                continue
-
-                           # ✅ FIX: Excel/ऑटो-ड्यूटी वाला duty_details फॉर्मेट
-                            # is_duty_conflicting_with_existing (ओवरलैप जाँच) से सही मैच
-                            # नहीं हो पा रहा था, जिससे व्यस्त कर्मी भी "उपलब्ध" दिख रहा था।
-                            # अब सिर्फ दिनांक-मैच + समय न बीतने के आधार पर ही व्यस्त मानेंगे।
-                            existing_date_only_sp = existing_duty_date.date() if isinstance(existing_duty_date, datetime) else existing_duty_date
-                            if existing_date_only_sp == special_date:
-                                busy_pnos_special.add(pno_k_special)
-                                busy_duty_entries_special.setdefault(pno_k_special, []).append(
-                                    (existing_duty_date, existing_duty_details)
-                                )
-                        cursor_filter_special.close()
+                        busy_pnos_special, busy_duty_map_special, _ = get_busy_employee_map(
+                            assigned_thana, special_date, conn=conn_filter_special
+                        )
                         conn_filter_special.close()
-
-                        # ✅ FIX: एक ही कर्मी की एक से अधिक तिथियों वाली ड्यूटी (जैसे संतरी ड्यूटी
-                        # जो 2 दिनों में बँटी होती है) को दिनांक सहित एक ही जगह जोड़कर दिखाएँ।
-                        for pno_k_special, entries_special in busy_duty_entries_special.items():
-                            entries_sorted_special = sorted(entries_special, key=lambda x: x[0])
-                            unique_dates_special = sorted(set(d for d, _ in entries_sorted_special))
-                            if len(unique_dates_special) == 1:
-                                date_label_special = unique_dates_special[0].strftime('%d-%m-%Y')
-                            else:
-                                date_label_special = " व ".join(d.strftime('%d-%m-%Y') for d in unique_dates_special)
-                            detail_parts_special = [
-                                f"{d.strftime('%d-%m-%Y')}: {details}" for d, details in entries_sorted_special
-                            ]
-                            busy_duty_map_special[pno_k_special] = (
-                                f"दिनांक {date_label_special} — " + " | ".join(detail_parts_special)
-                            )
                     except Exception:
                         pass
 
@@ -4673,113 +4639,24 @@ else:
                 # ✅ FIX 4: norm_pno से "231091828.0" → "231091828"
                 df_th_employees['pno_clean'] = df_th_employees['pno_number'].apply(norm_pno)
  
-                # ✅ FIX 5: busy_pnos — DB से fresh, norm_pno से normalize
+                # ✅ FIX 5: busy_pnos — अब साझा फंक्शन से, हमेशा fresh व सही
                 conn_filter = get_db_connection()
                 busy_pnos = set()
                 busy_duty_map = {}
                 if conn_filter is not None:
                     try:
-                        cursor_filter = conn_filter.cursor()
-                        cursor_filter.execute("SET NAMES utf8mb4;")
                         if is_leave_selected:
-                            q_busy = """
-                                SELECT DISTINCT pno_number, duty_details, duty_date
-                                FROM duty_allocations
-                                WHERE thana = %s
-                                AND (
-                                    duty_date BETWEEN %s AND %s
-                                    OR (
-                                        leave_from IS NOT NULL
-                                        AND leave_to IS NOT NULL
-                                        AND leave_from <= %s AND leave_to >= %s
-                                    )
-                                )
-                            """
-                            cursor_filter.execute(q_busy, (assigned_thana, leave_start, leave_end, leave_end, leave_start))
+                            _lv_cursor_date = leave_start
+                            while _lv_cursor_date <= leave_end:
+                                _bp, _bd, _ = get_busy_employee_map(assigned_thana, _lv_cursor_date, conn=conn_filter)
+                                busy_pnos |= _bp
+                                busy_duty_map.update(_bd)
+                                _lv_cursor_date += dt_module.timedelta(days=1)
                         else:
-                            q_busy = """
-                                SELECT DISTINCT pno_number, duty_details, duty_date
-                                FROM duty_allocations
-                                WHERE thana = %s
-                                AND (
-                                    duty_date = %s
-                                    OR (
-                                        leave_from IS NOT NULL
-                                        AND leave_to IS NOT NULL
-                                        AND %s BETWEEN leave_from AND leave_to
-                                    )
-                                )
-                            """
-                            cursor_filter.execute(q_busy, (assigned_thana, form_date, form_date))
-                        import re as _re_manual
-                        busy_duty_entries_manual = {}
-                        for row in cursor_filter.fetchall():
-                            # ✅ FIX: DB PNO को भी normalize करें
-                            pno_k = norm_pno(row[0])
-                            r_details = row[1]
-                            r_date = row[2]
-
-                           # ✅ FIX: अब अवकाश को भी समय-आधारित expiry जाँच में शामिल किया
-                            # गया है — क्योंकि अवकाश अब "DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM"
-                            # प्रारूप में सेव होता है (आंशिक-दिन अवकाश सहित)। समय बीतते ही
-                            # कर्मी अपने आप उपलब्ध सूची में वापस आ जाएगा।
-                            end_dt_candidate_manual = None
-                            full_dt_matches_manual = _re_manual.findall(
-                                r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details or ""
-                            )
-                            if full_dt_matches_manual:
-                                last_date_str_m, last_time_str_m = full_dt_matches_manual[-1]
-                                try:
-                                    end_dt_candidate_manual = datetime.strptime(
-                                        f"{last_date_str_m} {last_time_str_m}", "%d-%m-%Y %H:%M"
-                                    )
-                                except Exception:
-                                    end_dt_candidate_manual = None
-                            else:
-                                time_only_matches_manual = _re_manual.findall(
-                                    r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details or ""
-                                )
-                                if time_only_matches_manual and r_date:
-                                    last_h_m, last_m_m = time_only_matches_manual[-1]
-                                    try:
-                                        end_dt_candidate_manual = datetime.combine(
-                                            r_date, dt_module.time(int(last_h_m), int(last_m_m))
-                                        )
-                                    except Exception:
-                                        end_dt_candidate_manual = None
-                            if end_dt_candidate_manual is not None and end_dt_candidate_manual < datetime.now():
-                                continue
-                            busy_pnos.add(pno_k)
-                            busy_duty_entries_manual.setdefault(pno_k, []).append((r_date, r_details))
-                        cursor_filter.close()
+                            busy_pnos, busy_duty_map, _ = get_busy_employee_map(assigned_thana, form_date, conn=conn_filter)
                         conn_filter.close()
-
-                        # ✅ FIX: एक ही कर्मी की एक से अधिक तिथियों वाली ड्यूटी (जैसे संतरी
-                        # ड्यूटी जो 2 दिनों में बँटी होती है) को दिनांक सहित एक ही जगह जोड़कर दिखाएँ।
-                        for pno_k, entries_manual in busy_duty_entries_manual.items():
-                            entries_sorted_manual = sorted(
-                                entries_manual, key=lambda x: (x[0] is None, x[0])
-                            )
-                            unique_dates_manual = sorted(
-                                set(d for d, _ in entries_sorted_manual if d is not None)
-                            )
-                            if len(unique_dates_manual) == 1:
-                                date_label_manual = unique_dates_manual[0].strftime('%d-%m-%Y')
-                            elif len(unique_dates_manual) > 1:
-                                date_label_manual = " व ".join(d.strftime('%d-%m-%Y') for d in unique_dates_manual)
-                            else:
-                                date_label_manual = form_date.strftime('%d-%m-%Y')
-                            detail_parts_manual = [
-                                f"{(d.strftime('%d-%m-%Y') if d else form_date.strftime('%d-%m-%Y'))}: {details}"
-                                for d, details in entries_sorted_manual
-                            ]
-                            busy_duty_map[pno_k] = (
-                                f"दिनांक {date_label_manual} — " + " | ".join(detail_parts_manual)
-                            )
                     except Exception:
                         pass
- 
-                # ✅ FIX 6: normalized PNO से compare — मिस्मैच नहीं होगा
                 df_available = df_th_employees[~df_th_employees['pno_clean'].isin(busy_pnos)].copy()
                 df_busy_today = df_th_employees[df_th_employees['pno_clean'].isin(busy_pnos)].copy()
  
@@ -5020,49 +4897,19 @@ else:
                                             l_start = l_end = form_date
  
                                         conflict_found = False
+                                        _mn_cursor_date = l_start
+                                        _mn_busy_all = set()
+                                        while _mn_cursor_date <= l_end:
+                                            _mn_bp, _mn_bd, _ = get_busy_employee_map(assigned_thana, _mn_cursor_date, conn=conn)
+                                            _mn_busy_all |= _mn_bp
+                                            _mn_cursor_date += dt_module.timedelta(days=1)
                                         for ui_item in selected_ui_labels:
                                             t_pno = ui_to_pno_map.get(ui_item) or ui_to_pno_map_avail.get(ui_item)
                                             if not t_pno:
                                                 continue
-                                            # ✅ FIX: dropdown वाली उपलब्ध सूची भी समय-समाप्ति (expiry)
-                                            # के आधार पर बनती है — इसलिए यहाँ भी वही जाँच लागू करें।
-                                            # सिर्फ record मौजूद होने से conflict न मानें — जाँचें कि
-                                            # उस पुरानी ड्यूटी का समय अभी भी बाकी है या बीत चुका है।
-                                            cursor.execute("""
-                                                SELECT emp_name, duty_details, duty_date FROM duty_allocations
-                                                WHERE (pno_number = %s OR pno_number = %s)
-                                                AND duty_date BETWEEN %s AND %s
-                                            """, (t_pno, t_pno + '.0', l_start, l_end))
-                                            existing_rows_conflict = cursor.fetchall()
-                                            for _ex_name, _ex_details, _ex_date in existing_rows_conflict:
-                                                _end_dt_conf = None
-                                                _full_matches_conf = _re_manual.findall(
-                                                    r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', _ex_details or ""
-                                                )
-                                                if _full_matches_conf:
-                                                    _last_d, _last_t = _full_matches_conf[-1]
-                                                    try:
-                                                        _end_dt_conf = datetime.strptime(f"{_last_d} {_last_t}", "%d-%m-%Y %H:%M")
-                                                    except Exception:
-                                                        _end_dt_conf = None
-                                                else:
-                                                    _time_only_conf = _re_manual.findall(
-                                                        r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', _ex_details or ""
-                                                    )
-                                                    if _time_only_conf and _ex_date:
-                                                        _last_h, _last_m = _time_only_conf[-1]
-                                                        try:
-                                                            _end_dt_conf = datetime.combine(
-                                                                _ex_date, dt_module.time(int(_last_h), int(_last_m))
-                                                            )
-                                                        except Exception:
-                                                            _end_dt_conf = None
-                                                if _end_dt_conf is not None and _end_dt_conf < datetime.now():
-                                                    continue  # ✅ पुरानी ड्यूटी का समय बीत चुका — conflict नहीं
+                                            if norm_pno(t_pno) in _mn_busy_all:
                                                 st.error(f"❌ कर्मी (PNO: {t_pno}) इस अवधि में पहले से ड्यूटी पर है!")
                                                 conflict_found = True
-                                                break
-                                            if conflict_found:
                                                 break
  
                                         if not conflict_found:
@@ -5277,7 +5124,7 @@ else:
                                     row_errors.append(f"क्रम संख्या {crm_label} पर 'ड्यूटी_विवरण' खाली है — कृपया सही प्रारूप में भरें।")
 
                                 VALID_DESIGNATION_LIST_FOR_EXCEL = [
-                                    "निरीक्षक", "उप निरीक्षक", "महिला उप निरीक्षक",
+                                   "प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक", "महिला उप निरीक्षक",
                                     "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी",
                                     "आरक्षी", "महिला आरक्षी", "महिला मुख्य आरक्षी",
                                     "आरक्षी चालक", "मुख्य आरक्षी चालक", "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -5470,50 +5317,20 @@ else:
                     # ✅ FIX: पदनाम में कोई छिपा स्पेस हो (पुराना डेटा) तो भी मैच हो जाए
                     if not df_l_all.empty:
                         df_l_all['designation'] = df_l_all['designation'].astype(str).str.strip()
-                    df_l_busy = pd.read_sql(
-                        """SELECT pno_number, emp_name, rank_name, duty_details, leave_from, leave_to
-                           FROM duty_allocations WHERE duty_date = %s AND thana = %s""",
-                        conn_nafri, params=[local_auto_date, assigned_thana]
-                    )
+                    df_l_busy = pd.DataFrame()
                     conn_nafri.close()
- 
-                    # ✅ FIX: अब समय-समाप्ति (expiry) भी जाँची जाएगी — जिस कर्मी की
-                    # ड्यूटी/अवकाश का समय बीत चुका है, वह अब busy नहीं गिना जाएगा।
-                    # ऐसे कर्मियों को अलग सेट में रखेंगे ताकि ऑटो-ड्यूटी में उन्हें
-                    # प्राथमिकता में सबसे नीचे रखा जा सके (नीचे "जगह 2" देखें)।
-                    import re as _re_nafri
+                    l_busy_pnos_nafri, l_busy_details_nafri, l_leave_span_nafri = get_busy_employee_map(
+                        assigned_thana, local_auto_date
+                    )
                     l_busy_map = {}
                     l_just_freed_pnos = set()
-                    if not df_l_busy.empty:
-                        for _, br in df_l_busy.iterrows():
-                            pk = norm_pno(br['pno_number'])
-                            duty_str = str(br['duty_details'] or "")
-                            end_dt_nafri = None
-                            full_m_nafri = _re_nafri.findall(
-                                r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', duty_str
-                            )
-                            if full_m_nafri:
-                                last_d_nf, last_t_nf = full_m_nafri[-1]
-                                try:
-                                    end_dt_nafri = datetime.strptime(f"{last_d_nf} {last_t_nf}", "%d-%m-%Y %H:%M")
-                                except Exception:
-                                    end_dt_nafri = None
-                            else:
-                                time_only_nafri = _re_nafri.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', duty_str)
-                                if time_only_nafri:
-                                    lh_nf, lm_nf = time_only_nafri[-1]
-                                    try:
-                                        end_dt_nafri = datetime.combine(local_auto_date, dt_module.time(int(lh_nf), int(lm_nf)))
-                                    except Exception:
-                                        end_dt_nafri = None
-                            if end_dt_nafri is not None and end_dt_nafri < datetime.now():
-                                l_just_freed_pnos.add(pk)
-                                continue
-                            l_busy_map[pk] = {
-                                'duty': br['duty_details'],
-                                'leave_from': br['leave_from'],
-                                'leave_to': br['leave_to']
-                            }
+                    for pk in l_busy_pnos_nafri:
+                        lf_lt = l_leave_span_nafri.get(pk, (None, None))
+                        l_busy_map[pk] = {
+                            'duty': l_busy_details_nafri.get(pk, ''),
+                            'leave_from': lf_lt[0],
+                            'leave_to': lf_lt[1]
+                        }
  
                     if not df_l_all.empty:
                         df_l_all['PNO_Clean'] = df_l_all['pno_number'].apply(norm_pno)
@@ -6588,7 +6405,7 @@ else:
             with trc3:
                 th_range_rank = st.selectbox(
                     "पदनाम फ़िल्टर",
-                    ["सभी पदनाम", "निरीक्षक", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                    ["सभी पदनाम","प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
                      "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "आरक्षी", "महिला आरक्षी",
                      "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
                      "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -6707,7 +6524,10 @@ else:
                             """
                             df_dm_duties = pd.read_sql(q_dm_duties, conn_dm, params=[dm_target_date, assigned_thana])
                             conn_dm.close()
-
+                            _dm_busy_pnos, _dm_busy_details, _ = get_busy_employee_map(assigned_thana, dm_target_date)
+                            if not df_dm_duties.empty:
+                                df_dm_duties['__pno_clean__'] = df_dm_duties['pno_number'].apply(norm_pno)
+                                df_dm_duties = df_dm_duties[df_dm_duties['__pno_clean__'].isin(_dm_busy_pnos)].drop(columns='__pno_clean__').reset_index(drop=True)
                             if df_dm_duties.empty:
                                 st.warning(f"⚠️ दिनांक {dm_target_date.strftime('%d-%m-%Y')} को {assigned_thana} में कोई ड्यूटी दर्ज नहीं है।")
                             else:
