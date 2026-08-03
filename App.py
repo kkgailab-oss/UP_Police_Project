@@ -128,7 +128,8 @@ def get_busy_employee_map(thana_list, target_date, conn=None):
                     end_dt_candidate = None
             elif r_leave_to:
                 end_dt_candidate = datetime.combine(r_leave_to, dt_module.time(23, 59))
-
+        if end_dt_candidate is None and r_date_only is not None and r_date_only != target_date:
+            continue
         if end_dt_candidate is not None and end_dt_candidate < now_dt:
             continue
 
