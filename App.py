@@ -583,8 +583,6 @@ def categorize_duty_detail(duty_details_text, thana_custom_point_set=None, keywo
 
     # 2) विशेष ड्यूटी (संतरी, होमगार्ड, महिला हेल्पडेस्क, मेडिकल आदि)
     for sp_name in SPECIAL_DUTY_TYPES:
-        if sp_name == "कृपया विशेष ड्यूटी का चयन करें":
-            continue
         if sp_name in text:
             return "विशेष ड्यूटी"
 
@@ -1158,7 +1156,6 @@ THANA_LIST = get_cached_thana_list()
 DISTRICT_LIST = ["-- कृपया अपना जनपद चुनें --"] + get_cached_district_list()
  
 SPECIAL_DUTY_TYPES = [
-    "कृपया विशेष ड्यूटी का चयन करें",
      "संतरी ड्यूटी",
     "होमगार्ड ड्यूटी",
     "पी0आर0डी0 ड्यूटी",
@@ -1566,7 +1563,7 @@ else:
             ("tab1", "📋 लाइव ड्यूटी ट्रैकर"),
             ("tab2", "👮 जनपद कर्मी मास्टर खोज"),
             ("tab3", "🤖 स्मार्ट ऑटो-ड्यूटी जनरेटर (HQ)"),
-            ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
+            ("tab4", "📅 रिपोर्ट"),
             ("tab5", "📜 ड्यूटी संशोधन अनुरोध इतिहास"),
             ("tab6", "⭐ विशेष ड्यूटी"),
             ("tab7", "🗓️ साप्ताहिक अवकाश (जनपद स्तर)"),
@@ -3842,7 +3839,7 @@ else:
             ("tab1", "✍️ मैनुअल /विशेष ड्यूटी फीडिंग"),
             ("tab2", "🤖 स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन"),
             ("tab3", "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें"),
-            ("tab4", "📅 डेट रेंज रिपोर्ट (Excel)"),
+            ("tab4", "📅 रिपोर्ट"),
             ("tab5", "✏️ ड्यूटी संशोधन / निरस्तीकरण अनुरोध"),
             ("tab8", "🗓️ साप्ताहिक अवकाश"),
             ("tab9", "🔙 वापसी दर्ज करें (गए हुए कर्मी)"),
@@ -3872,10 +3869,7 @@ else:
                 form_duty_main = st.selectbox(
                     "📋 ड्यूटी / अवकाश की कैटेगरी", MERGED_DUTY_TYPES_DROPDOWN, key="th_f_main_dt_outer"
                 )
-            _is_special_selected = (
-                form_duty_main in SPECIAL_DUTY_TYPES
-                and form_duty_main != "कृपया विशेष ड्यूटी का चयन करें"
-            )
+            _is_special_selected = form_duty_main in SPECIAL_DUTY_TYPES
 
         if thana_selected_nav == "tab1" and _is_special_selected:
             special_date = form_date
@@ -4262,7 +4256,7 @@ else:
                     st.info("📌 यह विकल्प केवल महिला आरक्षी/महिला मुख्य आरक्षी/महिला उप निरीक्षक/महिला निरीक्षक कर्मियों के लिए दिखाया जा रहा है।")
                 elif is_homeguard_duty:
                     df_special_employees = df_special_employees[
-                        df_special_employees['designation'].astype(str).str.strip() == "होमगार्ड"
+                        df_special_employees['designation'].astype(str).str.strip().isin({"होमगार्ड", "होमगार्ड(महिला)"})
                     ].copy()
                     # ✅ नई सुविधा: अब सिर्फ चयनित पारी (दिन/रात्रि) वाले होमगार्ड ही दिखेंगे
                     if hg_prd_shift_choice and hg_prd_shift_choice != "-- चयन करें --":
@@ -4275,7 +4269,7 @@ else:
                         df_special_employees = df_special_employees.iloc[0:0]
                 elif is_prd_duty:
                     df_special_employees = df_special_employees[
-                        df_special_employees['designation'].astype(str).str.strip() == "पी0आर0डी0"
+                        df_special_employees['designation'].astype(str).str.strip().isin({"पी0आर0डी0", "पी0आर0डी0(महिला)"})
                     ].copy()
                     # ✅ नई सुविधा: अब सिर्फ चयनित पारी (दिन/रात्रि) वाले पी0आर0डी0 ही दिखेंगे
                     if hg_prd_shift_choice and hg_prd_shift_choice != "-- चयन करें --":
@@ -5112,7 +5106,7 @@ else:
                                 else:
                                     _ex_duty_type_val_check = str(ex_row['ड्यूटी_प्रकार']).strip()
                                     _ex_designation_check = str(ex_row['पदनाम']).strip() if not pd.isna(ex_row['पदनाम']) else ""
-                                    _is_hg_prd_row_check = _ex_designation_check in {"होमगार्ड", "पी0आर0डी0"}
+                                    _is_hg_prd_row_check = _ex_designation_check in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"}
                                     if not _is_hg_prd_row_check and _ex_duty_type_val_check not in existing_designated_types_check:
                                         row_errors.append(
                                             f"क्रम संख्या {crm_label} पर चुना गया ड्यूटी प्रकार '{_ex_duty_type_val_check}' "
@@ -5129,7 +5123,7 @@ else:
                                     "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी",
                                     "आरक्षी", "महिला आरक्षी", "महिला मुख्य आरक्षी",
                                     "आरक्षी चालक", "मुख्य आरक्षी चालक", "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
-                                    "पी0आर0डी0", "पी0आर0डी (महिला)", "होमगार्ड", "अन्य", "चौकीदार", "पैरोकार"
+                                    "पी0आर0डी0", "पी0आर0डी0(महिला)", "होमगार्ड", "होमगार्ड(महिला)", "अन्य", "चौकीदार", "पैरोकार"
                                 ]
 
                                 if pd.isna(ex_row['पदनाम']) or str(ex_row['पदनाम']).strip() == "":
@@ -5142,7 +5136,7 @@ else:
                                 else:
                                     ex_designation_val = str(ex_row['पदनाम']).strip()
                                     ex_duty_type_check = str(ex_row['ड्यूटी_प्रकार']).strip() if not pd.isna(ex_row['ड्यूटी_प्रकार']) else ""
-                                    if ex_designation_val in {"होमगार्ड", "पी0आर0डी0"}:
+                                    if ex_designation_val in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"}:
                                         if not (("दिन" in ex_duty_type_check) or ("रात्रि" in ex_duty_type_check) or ("रात" in ex_duty_type_check)):
                                             row_errors.append(
                                                 f"क्रम संख्या {crm_label} पर पदनाम '{ex_designation_val}' है, इसलिए "
@@ -5479,7 +5473,7 @@ else:
                                         # ✅ FIX: अब थाना-विशिष्ट कस्टम नामित ड्यूटी प्रकार भी शामिल
                                         DESIGNATED_RESTRICTED_TYPES_SET = set(get_designated_duty_type_options(assigned_thana))
                                         # ✅ नई सुविधा: होमगार्ड/पी0आर0डी0 पदनाम हेतु पारी (दिन/रात्रि) आधारित चयन
-                                        HOMEGUARD_PRD_DESIGNATIONS = {"होमगार्ड", "पी0आर0डी0"}
+                                        HOMEGUARD_PRD_DESIGNATIONS = {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"}
 
                                         for t_pt in st.session_state.thana_points_list:
                                             req_rk = t_pt["rank"]
@@ -5710,7 +5704,7 @@ else:
                 # ✅ नई सुविधा: होमगार्ड / पी0आर0डी0 पदनाम चुनते ही तुरंत "ड्यूटी प्रकार (पारी)"
                 # ड्रॉपडाउन बगल में दिखेगा — सिर्फ 2 विकल्प: दिन की ड्यूटी / रात्रि की ड्यूटी
                 new_shift_type = None
-                if new_designation in {"होमगार्ड", "पी0आर0डी0"}:
+                if new_designation in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"}:
                     new_shift_type = st.selectbox(
                         "⏰ ड्यूटी प्रकार (पारी) *",
                         ["-- चयन करें --", "दिन की ड्यूटी", "रात्रि की ड्यूटी"],
@@ -5734,7 +5728,7 @@ else:
                     st.error("❌ कृपया कर्मी का नाम दर्ज करें!")
                 elif new_mobile and (not new_mobile.isdigit() or len(new_mobile) != 10):
                     st.error("❌ मोबाइल नंबर 10 अंकों का होना चाहिए!")
-                elif new_designation in {"होमगार्ड", "पी0आर0डी0"} and new_shift_type == "-- चयन करें --":
+                elif new_designation in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"} and new_shift_type == "-- चयन करें --":
                     st.error("❌ होमगार्ड/पी0आर0डी0 हेतु कृपया 'ड्यूटी प्रकार (पारी)' — दिन/रात्रि — अवश्य चुनें!")
                 else:
                     conn_add = get_db_connection()
@@ -5757,7 +5751,7 @@ else:
                                 )
                                 shift_type_val = (
                                     new_shift_type
-                                    if new_designation in {"होमगार्ड", "पी0आर0डी0"} and new_shift_type in {"दिन की ड्यूटी", "रात्रि की ड्यूटी"}
+                                    if new_designation in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"} and new_shift_type in {"दिन की ड्यूटी", "रात्रि की ड्यूटी"}
                                     else None
                                 )
                                 cursor_add.execute(
@@ -5991,7 +5985,7 @@ else:
                                         )
 
                                 shift_final = None
-                                if desig_val in {"होमगार्ड", "पी0आर0डी0"}:
+                                if desig_val in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"}:
                                     if "रात्रि" in shift_raw_val or "रात" in shift_raw_val:
                                         shift_final = "रात्रि की ड्यूटी"
                                     elif "दिन" in shift_raw_val:
@@ -6193,7 +6187,7 @@ else:
                         key="upd_emp_designation_v1"
                     )
                     upd_shift = None
-                    if upd_designation in {"होमगार्ड", "पी0आर0डी0"}:
+                    if upd_designation in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"}:
                         shift_options_upd = ["-- चयन करें --", "दिन की ड्यूटी", "रात्रि की ड्यूटी"]
                         current_shift_idx = (
                             shift_options_upd.index(emp_upd['shift_type'])
@@ -6227,7 +6221,7 @@ else:
                         st.error("❌ कृपया कर्मी का नाम खाली न छोड़ें!")
                     elif upd_mobile.strip() and (not upd_mobile.strip().isdigit() or len(upd_mobile.strip()) != 10):
                         st.error("❌ मोबाइल नंबर 10 अंकों का होना चाहिए!")
-                    elif upd_designation in {"होमगार्ड", "पी0आर0डी0"} and upd_shift == "-- चयन करें --":
+                    elif upd_designation in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"} and upd_shift == "-- चयन करें --":
                         st.error("❌ होमगार्ड/पी0आर0डी0 हेतु कृपया 'ड्यूटी प्रकार (पारी)' — दिन/रात्रि — अवश्य चुनें!")
                     else:
                         conn_upd = get_db_connection()
@@ -6239,7 +6233,7 @@ else:
                                     upd_designated_duty if upd_designated_duty in dyn_ddt_options_upd else None
                                 )
                                 final_shift_val = (
-                                    upd_shift if upd_designation in {"होमगार्ड", "पी0आर0डी0"} and upd_shift in {"दिन की ड्यूटी", "रात्रि की ड्यूटी"}
+                                    upd_shift if upd_designation in {"होमगार्ड", "पी0आर0डी0", "होमगार्ड(महिला)", "पी0आर0डी0(महिला)"} and upd_shift in {"दिन की ड्यूटी", "रात्रि की ड्यूटी"}
                                     else None
                                 )
                                 cursor_upd.execute("""
@@ -6391,89 +6385,172 @@ else:
                                 if conn_del.is_connected(): conn_del.close()
                 else:
                     st.info("ℹ️ हटाने के लिए ऊपर पुष्टि चेकबॉक्स पर टिक करें।")
-                    # =====================================================================
-        # THANA TAB 4: दिनांक रेंज रिपोर्ट (Excel डाउनलोड सहित)
+                   # =====================================================================
+        # THANA TAB 4: रिपोर्ट — दिनांक अनुसार + कर्मी नाम अनुसार (Excel सहित)
         # =====================================================================
         elif thana_selected_nav == "tab4":
-            st.markdown(f"### 📅 {assigned_thana} - दिनांक रेंज रिपोर्ट एवं Excel डाउनलोड")
-            trc1, trc2 = st.columns(2)
-            with trc1:
-                th_range_from = st.date_input("📅 तिथि (From)", date.today(), key="th_range_from_v6")
-            with trc2:
-                th_range_to = st.date_input("📅 तिथि (To)", date.today(), key="th_range_to_v6")
+            st.markdown(f"### 📅 {assigned_thana} - रिपोर्ट")
 
-            trc3, trc4 = st.columns(2)
-            with trc3:
-                th_range_rank = st.selectbox(
-                    "पदनाम फ़िल्टर",
-                    ["सभी पदनाम","प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
-                     "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "आरक्षी", "महिला आरक्षी",
-                     "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
-                     "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
-                     "पी0आर0डी0", "होमगार्ड", "अन्य", "चौकीदार"],
-                    key="th_range_rank_v6"
-                )
-            with trc4:
-                th_range_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="th_range_duty_v6")
+            th_rep_tab_date, th_rep_tab_name = st.tabs([
+                "📅 **दिनांक अनुसार रिपोर्ट**", "👤 **कर्मी नाम अनुसार रिपोर्ट**"
+            ])
 
-            if st.button("🔍 रेंज रिपोर्ट निकालें", type="primary", use_container_width=True, key="th_range_search_btn_v6"):
-                if th_range_from > th_range_to:
-                    st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
-                else:
-                    conn_th_range = get_db_connection()
-                    if conn_th_range is not None:
-                        try:
-                            q_th_range = """
-                                SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
-                                       emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
-                                       duty_details AS 'ड्यूटी विवरण',
-                                       leave_from AS 'अवकाश प्रारम्भ', leave_to AS 'अवकाश समाप्ति'
-                                FROM duty_allocations
-                                WHERE duty_date BETWEEN %s AND %s AND thana = %s
-                            """
-                            th_range_params = [th_range_from, th_range_to, assigned_thana]
-                            if th_range_rank != "सभी पदनाम":
-                                q_th_range += " AND rank_name = %s"
-                                th_range_params.append(th_range_rank)
-                            if th_range_duty != "सभी ड्यूटियाँ":
-                                q_th_range += " AND duty_details LIKE %s"
-                                th_range_params.append(f"%{th_range_duty}%")
-                            q_th_range += " ORDER BY duty_date ASC, duty_details ASC"
+            # =========================================================================
+            # सब-टैब 1: दिनांक अनुसार — पूरे थाने की चयनित अवधि की समस्त ड्यूटी
+            # =========================================================================
+            with th_rep_tab_date:
+                trc1, trc2 = st.columns(2)
+                with trc1:
+                    th_range_from = st.date_input("📅 तिथि (From)", date.today(), key="th_range_from_v6")
+                with trc2:
+                    th_range_to = st.date_input("📅 तिथि (To)", date.today(), key="th_range_to_v6")
 
-                            df_th_range_report = pd.read_sql(q_th_range, conn_th_range, params=th_range_params)
-                            conn_th_range.close()
+                trc3, trc4 = st.columns(2)
+                with trc3:
+                    th_range_rank = st.selectbox(
+                        "पदनाम फ़िल्टर",
+                        ["सभी पदनाम","प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                         "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "आरक्षी", "महिला आरक्षी",
+                         "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
+                         "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
+                         "पी0आर0डी0", "होमगार्ड", "अन्य", "चौकीदार"],
+                        key="th_range_rank_v6"
+                    )
+                with trc4:
+                    th_range_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="th_range_duty_v6")
 
-                            if df_th_range_report.empty:
-                                st.info("💡 चयनित तिथि रेंज व फ़िल्टर के अनुसार कोई ड्यूटी रिकॉर्ड नहीं मिला।")
-                                st.session_state.thana_range_report_df = None
-                            else:
-                                if 'PNO नंबर' in df_th_range_report.columns:
-                                    df_th_range_report['PNO नंबर'] = df_th_range_report['PNO नंबर'].apply(norm_pno)
-                                df_th_range_report.insert(0, 'क्रम सं.', range(1, len(df_th_range_report) + 1))
-                                st.session_state.thana_range_report_df = df_th_range_report
-                                st.success(f"✅ कुल {len(df_th_range_report)} ड्यूटी रिकॉर्ड मिले (तिथि: {th_range_from.strftime('%d-%m-%Y')} से {th_range_to.strftime('%d-%m-%Y')})")
-                        except Exception as e_th_range:
-                            st.error(f"रिपोर्ट त्रुटि: {e_th_range}")
-                            if conn_th_range.is_connected(): conn_th_range.close()
+                if st.button("🔍 रेंज रिपोर्ट निकालें", type="primary", use_container_width=True, key="th_range_search_btn_v6"):
+                    if th_range_from > th_range_to:
+                        st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
+                    else:
+                        conn_th_range = get_db_connection()
+                        if conn_th_range is not None:
+                            try:
+                                q_th_range = """
+                                    SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
+                                           emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
+                                           duty_details AS 'ड्यूटी विवरण',
+                                           leave_from AS 'अवकाश प्रारम्भ', leave_to AS 'अवकाश समाप्ति'
+                                    FROM duty_allocations
+                                    WHERE duty_date BETWEEN %s AND %s AND thana = %s
+                                """
+                                th_range_params = [th_range_from, th_range_to, assigned_thana]
+                                if th_range_rank != "सभी पदनाम":
+                                    q_th_range += " AND rank_name = %s"
+                                    th_range_params.append(th_range_rank)
+                                if th_range_duty != "सभी ड्यूटियाँ":
+                                    q_th_range += " AND duty_details LIKE %s"
+                                    th_range_params.append(f"%{th_range_duty}%")
+                                q_th_range += " ORDER BY duty_date ASC, duty_details ASC"
 
-            if st.session_state.get('thana_range_report_df') is not None:
-                df_th_show_range = st.session_state.thana_range_report_df
-                st.dataframe(df_th_show_range, use_container_width=True, hide_index=True)
+                                df_th_range_report = pd.read_sql(q_th_range, conn_th_range, params=th_range_params)
+                                conn_th_range.close()
 
-                import io
-                th_excel_buffer = io.BytesIO()
-                with pd.ExcelWriter(th_excel_buffer, engine='openpyxl') as writer:
-                    df_th_show_range.to_excel(writer, index=False, sheet_name='ड्यूटी रिपोर्ट')
-                th_excel_buffer.seek(0)
+                                if df_th_range_report.empty:
+                                    st.info("💡 चयनित तिथि रेंज व फ़िल्टर के अनुसार कोई ड्यूटी रिकॉर्ड नहीं मिला।")
+                                    st.session_state.thana_range_report_df = None
+                                else:
+                                    if 'PNO नंबर' in df_th_range_report.columns:
+                                        df_th_range_report['PNO नंबर'] = df_th_range_report['PNO नंबर'].apply(norm_pno)
+                                    df_th_range_report.insert(0, 'क्रम सं.', range(1, len(df_th_range_report) + 1))
+                                    st.session_state.thana_range_report_df = df_th_range_report
+                                    st.success(f"✅ कुल {len(df_th_range_report)} ड्यूटी रिकॉर्ड मिले (तिथि: {th_range_from.strftime('%d-%m-%Y')} से {th_range_to.strftime('%d-%m-%Y')})")
+                            except Exception as e_th_range:
+                                st.error(f"रिपोर्ट त्रुटि: {e_th_range}")
+                                if conn_th_range.is_connected(): conn_th_range.close()
 
-                st.download_button(
-                    label="⬇️ Excel में डाउनलोड करें",
-                    data=th_excel_buffer,
-                    file_name=f"{assigned_thana}_duty_report_{th_range_from.strftime('%Y%m%d')}_to_{th_range_to.strftime('%Y%m%d')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True,
-                    key="th_range_download_btn_v6"
-                )
+                if st.session_state.get('thana_range_report_df') is not None:
+                    df_th_show_range = st.session_state.thana_range_report_df
+                    st.dataframe(df_th_show_range, use_container_width=True, hide_index=True)
+
+                    import io
+                    th_excel_buffer = io.BytesIO()
+                    with pd.ExcelWriter(th_excel_buffer, engine='openpyxl') as writer:
+                        df_th_show_range.to_excel(writer, index=False, sheet_name='ड्यूटी रिपोर्ट')
+                    th_excel_buffer.seek(0)
+
+                    st.download_button(
+                        label="⬇️ Excel में डाउनलोड करें",
+                        data=th_excel_buffer,
+                        file_name=f"{assigned_thana}_duty_report_{th_range_from.strftime('%Y%m%d')}_to_{th_range_to.strftime('%Y%m%d')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                        key="th_range_download_btn_v6"
+                    )
+
+            # =========================================================================
+            # सब-टैब 2: कर्मी नाम अनुसार — नाम खोजें, फिर चयनित अवधि की उसकी पूरी ड्यूटी रेंज
+            # =========================================================================
+            with th_rep_tab_name:
+                st.caption("ℹ️ कर्मी का नाम (या उसका हिस्सा) लिखें, दिनांक-सीमा चुनें, और खोजें — उस कर्मी की उस अवधि की समस्त ड्यूटी/अवकाश एक साथ दिखेगी।")
+                nrc1, nrc2 = st.columns(2)
+                with nrc1:
+                    th_name_range_from = st.date_input("📅 तिथि (From)", date.today(), key="th_name_range_from_v1")
+                with nrc2:
+                    th_name_range_to = st.date_input("📅 तिथि (To)", date.today(), key="th_name_range_to_v1")
+
+                th_search_emp_name = st.text_input(
+                    "👤 कर्मी का नाम खोजें", "", placeholder="नाम या नाम का हिस्सा लिखें...", key="th_name_report_search_v1"
+                ).strip()
+
+                if st.button("🔍 कर्मी की ड्यूटी रेंज निकालें", type="primary", use_container_width=True, key="th_name_report_btn_v1"):
+                    if th_name_range_from > th_name_range_to:
+                        st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
+                    elif not th_search_emp_name:
+                        st.error("❌ कृपया कर्मी का नाम दर्ज करें।")
+                    else:
+                        conn_th_name_rep = get_db_connection()
+                        if conn_th_name_rep is not None:
+                            try:
+                                q_th_name_rep = """
+                                    SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
+                                           emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
+                                           duty_details AS 'ड्यूटी विवरण',
+                                           leave_from AS 'अवकाश प्रारम्भ', leave_to AS 'अवकाश समाप्ति'
+                                    FROM duty_allocations
+                                    WHERE duty_date BETWEEN %s AND %s AND thana = %s AND emp_name LIKE %s
+                                    ORDER BY duty_date ASC, duty_details ASC
+                                """
+                                df_th_name_rep = pd.read_sql(
+                                    q_th_name_rep, conn_th_name_rep,
+                                    params=[th_name_range_from, th_name_range_to, assigned_thana, f"%{th_search_emp_name}%"]
+                                )
+                                conn_th_name_rep.close()
+
+                                if df_th_name_rep.empty:
+                                    st.info("💡 चयनित नाम/तिथि-सीमा के अनुसार कोई ड्यूटी रिकॉर्ड नहीं मिला।")
+                                    st.session_state.thana_name_report_df = None
+                                else:
+                                    if 'PNO नंबर' in df_th_name_rep.columns:
+                                        df_th_name_rep['PNO नंबर'] = df_th_name_rep['PNO नंबर'].apply(norm_pno)
+                                    df_th_name_rep.insert(0, 'क्रम सं.', range(1, len(df_th_name_rep) + 1))
+                                    st.session_state.thana_name_report_df = df_th_name_rep
+                                    st.success(
+                                        f"✅ '{th_search_emp_name}' से मिलान वाले कुल {len(df_th_name_rep)} ड्यूटी रिकॉर्ड मिले "
+                                        f"(तिथि: {th_name_range_from.strftime('%d-%m-%Y')} से {th_name_range_to.strftime('%d-%m-%Y')})"
+                                    )
+                            except Exception as e_th_name_rep:
+                                st.error(f"रिपोर्ट त्रुटि: {e_th_name_rep}")
+                                if conn_th_name_rep.is_connected(): conn_th_name_rep.close()
+
+                if st.session_state.get('thana_name_report_df') is not None:
+                    df_th_show_name = st.session_state.thana_name_report_df
+                    st.dataframe(df_th_show_name, use_container_width=True, hide_index=True)
+
+                    import io as _io_name_rep
+                    th_name_excel_buffer = _io_name_rep.BytesIO()
+                    with pd.ExcelWriter(th_name_excel_buffer, engine='openpyxl') as writer:
+                        df_th_show_name.to_excel(writer, index=False, sheet_name='कर्मी ड्यूटी रिपोर्ट')
+                    th_name_excel_buffer.seek(0)
+
+                    st.download_button(
+                        label="⬇️ Excel में डाउनलोड करें",
+                        data=th_name_excel_buffer,
+                        file_name=f"{assigned_thana}_{th_search_emp_name or 'employee'}_duty_report.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                        key="th_name_range_download_btn_v1"
+                    )
 
         # =====================================================================
         # THANA TAB 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध
@@ -7165,7 +7242,7 @@ else:
                     # (सभी की leave_from/leave_to सेम होती है) — इसलिए GROUP BY लगाकर
                     # एक कर्मी की एक ही अवकाश-अवधि को सिर्फ 1 बार दिखाएँ (डुप्लीकेट रोकने हेतु)।
                     q_today_all = """
-                        SELECT MIN(duty_date) AS '__duty_date__',
+                        SELECT MIN(duty_date) AS '__duty_date__', pno_number AS 'PNO_temp',
                                emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
                                duty_details AS 'ड्यूटी विवरण',
                                leave_from AS 'अवकाश से', leave_to AS 'अवकाश तक'
@@ -7196,63 +7273,17 @@ else:
                             lambda x: categorize_duty_detail(x, thana_custom_pts, common_keywords_th)
                         )
 
-                        # ✅ FIX: यह फ़ंक्शन तय करता है कि कोई रिकॉर्ड "आज के लिए अभी प्रासंगिक"
-                        # है या नहीं — चाहे उसका duty_date आज का हो या कल का।
-                        # - अवकाश: सिर्फ तभी दिखाएं जब duty_date ठीक आज का हो (अवकाश रोज़ के
-                        #   हिसाब से अलग-अलग row में सेव होता है, इसलिए कल वाला रिकॉर्ड आज पर
-                        #   लागू नहीं होता)।
-                        # - अन्य सभी: ड्यूटी विवरण में से आख़िरी समय निकालकर देखें कि वह समय
-                        #   अभी (अभी के पल) से आगे है या नहीं — आगे है तो अभी भी लाइव है,
-                        #   बीत चुका है तो हटा दें (इतिहास "डेट रेंज रिपोर्ट" टैब में देखें)।
-                        import re as _re_live_th
-                        now_dt_live_th = datetime.now()
-
-                        def _is_duty_relevant_today(row):
-                            row_date_raw = row['__duty_date__']
-                            row_date_only = row_date_raw.date() if isinstance(row_date_raw, datetime) else row_date_raw
-
-                            # ✅ FIX: अवकाश को अब अलग मत मानिए — अवकाश भी अब
-                            # "DD-MM-YYYY HH:MM से DD-MM-YYYY HH:MM" प्रारूप में सेव होता
-                            # है, इसलिए नीचे का सामान्य समय-आधारित लॉजिक ही चलेगा। पुराने
-                            # (समय-रहित) अवकाश रिकॉर्ड के लिए नीचे fallback दिनांक-आधारित
-                            # ही रहेगा, ताकि पुराना डेटा टूटे नहीं।
-                            text = str(row['ड्यूटी विवरण'] or "")
-                            end_dt_val = None
-                            full_dt_matches = _re_live_th.findall(
-                                r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', text
-                            )
-                            if full_dt_matches:
-                                last_date_str, last_time_str = full_dt_matches[-1]
-                                try:
-                                    end_dt_val = datetime.strptime(
-                                        f"{last_date_str} {last_time_str}", "%d-%m-%Y %H:%M"
-                                    )
-                                except Exception:
-                                    end_dt_val = None
-                            else:
-                                time_only_matches = _re_live_th.findall(
-                                    r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', text
-                                )
-                                if time_only_matches:
-                                    last_h, last_m = time_only_matches[-1]
-                                    try:
-                                        end_dt_val = datetime.combine(
-                                            row_date_only, dt_module.time(int(last_h), int(last_m))
-                                        )
-                                    except Exception:
-                                        end_dt_val = None
-
-                            if end_dt_val is None:
-                                # कोई समय नहीं मिल पाया (पुराना रिकॉर्ड) — सुरक्षित तरीका:
-                                # सिर्फ आज की दिनांक वाला रिकॉर्ड ही दिखाएँ।
-                                return row_date_only == date.today()
-
-                            return end_dt_val >= now_dt_live_th
-
+                        # ✅ FIX: पहले यहाँ अपनी अलग (डुप्लिकेट) समय-जांच लॉजिक थी, जो बाकी
+                        # पोर्टल से अलग व्यवहार करती थी — इसी वजह से कभी-कभी समय बीत जाने के
+                        # बाद भी कर्मी 'मैनुअल/अवकाश' सूची में दिखता रह जाता था। अब यहाँ भी वही
+                        # एक साझा फंक्शन (get_busy_employee_map) इस्तेमाल होगा जो पूरे पोर्टल
+                        # में हर जगह इस्तेमाल होता है — ताकि हमेशा एक जैसा, सही नतीजा मिले।
+                        th_live_busy_pnos, _, _ = get_busy_employee_map(assigned_thana, date.today())
+                        df_today_all['__pno_clean__'] = df_today_all['PNO_temp'].apply(norm_pno)
                         df_today_all = df_today_all[
-                            df_today_all.apply(_is_duty_relevant_today, axis=1)
+                            df_today_all['__pno_clean__'].isin(th_live_busy_pnos)
                         ].reset_index(drop=True)
-                        df_today_all = df_today_all.drop(columns=['__duty_date__'])
+                        df_today_all = df_today_all.drop(columns=['__duty_date__', 'PNO_temp', '__pno_clean__'])
 
                         if df_today_all.empty:
                             st.info(
