@@ -907,6 +907,31 @@ st.markdown("""
     div[data-testid="stVerticalBlock"] {
         gap: 0.5rem !important;
     }
+    /* ✅ नई सुविधा: सिर्फ "मैनुअल ड्यूटी / अवकाश फीडिंग" टैब को रंग — मार्कर के ठीक
+    बाद वाले stTabs पर ही असर, बाकी पोर्टल के किसी भी st.tabs() पर कोई असर नहीं। */
+    div[data-testid="stElementContainer"]:has(> div.th-cat-tabs-marker) + div[data-testid="stElementContainer"]
+        div[data-baseweb="tab-list"] button:nth-child(1),
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(div.th-cat-tabs-marker) + div
+        div[data-baseweb="tab-list"] button:nth-child(1) {
+        color: #0B6E1E !important;
+        font-weight: 800 !important;
+    }
+    div[data-testid="stElementContainer"]:has(> div.th-cat-tabs-marker) + div[data-testid="stElementContainer"]
+        div[data-baseweb="tab-list"] button:nth-child(1) * ,
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(div.th-cat-tabs-marker) + div
+        div[data-baseweb="tab-list"] button:nth-child(1) * {
+        color: #0B6E1E !important;
+        font-weight: 800 !important;
+        font-size: 1.05rem !important;
+    }
+    div[data-testid="stElementContainer"]:has(> div.th-cat-tabs-marker) + div[data-testid="stElementContainer"]
+        div[data-baseweb="tab-list"] button:nth-child(2) * ,
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(div.th-cat-tabs-marker) + div
+        div[data-baseweb="tab-list"] button:nth-child(2) * {
+        color: #D6006D !important;
+        font-weight: 800 !important;
+        font-size: 1.05rem !important;
+    }
         </style></style>
     <div style="position:fixed; bottom:0; left:0; width:100%; background-color:#002147;
                 padding:6px 0; z-index:99999; border-top:2px solid #FFD700;
@@ -3873,7 +3898,7 @@ else:
 
         thana_nav_options = [
             ("tab7", "📊 आज की ड्यूटी स्थिति (लाइव)"),
-            ("tab1", "✍️ मैनुअल /विशेष ड्यूटी फीडिंग"),
+            ("tab1", "✍️ मैनुअल ड्यूटी फीडिंग / अवकाश"),
             ("tab2", "🤖 स्थानीय थाना ऑटो-ड्यूटी प्रबन्धन"),
             ("tab3", "👤 थाना स्थानीय के समस्त कर्मी विवरण / नया जोड़ें / हटायें"),
             ("tab4", "📅 रिपोर्ट"),
@@ -3891,23 +3916,89 @@ else:
         # THANA TAB 6: Special Duty
         # =====================================================================
         if thana_selected_nav == "tab1":
-            st.markdown(f"#### 📝 {assigned_thana} - मैनुअल ड्यूटी फीडिंग (सामान्य + विशेष)")
+            st.markdown(f"#### 📝 {assigned_thana} - मैनुअल ड्यूटी फीडिंग + अवकाश फीडिंग)")
             st.markdown("### 🎯 ड्यूटी दिनांक एवं कैटेगरी चुनें")
             fd_col1_m, fd_col2_m = st.columns(2)
             with fd_col1_m:
                 form_date = st.date_input(
                     "📅 ड्यूटी की दिनांक", date.today(), min_value=date.today(), key="th_f_date_outer"
                 )
-            with fd_col2_m:
-                # ✅ नई सुविधा: सामान्य + विशेष दोनों तरह की ड्यूटी अब एक ही ड्रॉपडाउन में —
-                # DUTY_TYPES में "संतरी ड्यूटी" जैसे कुछ नाम दो बार हैं (सामान्य + विशेष सूची
-                # दोनों में), इसलिए dedupe करके दिखाया जा रहा है; वैल्यू वही रहती है, validation पर असर नहीं।
-                MERGED_DUTY_TYPES_DROPDOWN = list(dict.fromkeys(DUTY_TYPES))
-                form_duty_main = st.selectbox(
-                    "📋 ड्यूटी / अवकाश की कैटेगरी", MERGED_DUTY_TYPES_DROPDOWN, key="th_f_main_dt_outer"
-                )
-            _is_special_selected = form_duty_main in SPECIAL_DUTY_TYPES
+            st.markdown("")
+            # ✅ नई सुविधा: कैटेगरी ड्रॉपडाउन अब दो अलग टैब में बंटा है — "🗂️ ड्यूटी" (सभी
+            # प्रकार की ड्यूटी, विशेष ड्यूटी सहित) और "🌴 अवकाश" (सभी प्रकार के अवकाश)।
+            # दोनों टैब आख़िर में एक ही 'form_duty_main' वैरिएबल भरते हैं, इसलिए आगे की
+            # पूरी कोडिंग/वैलिडेशन/सेव-लॉजिक बिना किसी बदलाव के पहले जैसी ही काम करती है।
+            MERGED_DUTY_TYPES_DROPDOWN = list(dict.fromkeys(DUTY_TYPES))
+            PLACEHOLDER_DUTY = "कृपया ड्यूटी प्रकार सेलेक्ट करें"
+            PLACEHOLDER_LEAVE = "कृपया अवकाश का प्रकार चुनें"
+            DUTY_ONLY_LIST = [PLACEHOLDER_DUTY] + [d for d in MERGED_DUTY_TYPES_DROPDOWN if "अवकाश" not in d]
+            LEAVE_ONLY_LIST = [PLACEHOLDER_LEAVE] + [d for d in MERGED_DUTY_TYPES_DROPDOWN if "अवकाश" in d]
 
+            if "th_f_category_value" not in st.session_state:
+                st.session_state["th_f_category_value"] = DUTY_ONLY_LIST[0]
+
+            def _set_cat_from_duty_tab():
+                st.session_state["th_f_category_value"] = st.session_state["th_f_main_duty_tab"]
+
+            def _set_cat_from_leave_tab():
+                st.session_state["th_f_category_value"] = st.session_state["th_f_main_leave_tab"]
+            st.markdown('<div class="th-cat-tabs-marker"></div>', unsafe_allow_html=True)
+            cat_tab_duty, cat_tab_leave = st.tabs(["🗂️ ***मैनुअल ड्यूटी***", "🌴 ***अवकाश फीडिंग***"])
+            _cur_cat_val = st.session_state["th_f_category_value"]
+            with cat_tab_duty:
+                _duty_default_idx = DUTY_ONLY_LIST.index(_cur_cat_val) if _cur_cat_val in DUTY_ONLY_LIST else 0
+                st.selectbox(
+                    "📋 ड्यूटी की कैटेगरी", DUTY_ONLY_LIST, index=_duty_default_idx,
+                    key="th_f_main_duty_tab", on_change=_set_cat_from_duty_tab
+                )
+            with cat_tab_leave:
+                _leave_default_idx = LEAVE_ONLY_LIST.index(_cur_cat_val) if _cur_cat_val in LEAVE_ONLY_LIST else 0
+                st.selectbox(
+                    "📋 अवकाश की कैटेगरी", LEAVE_ONLY_LIST, index=_leave_default_idx,
+                    key="th_f_main_leave_tab", on_change=_set_cat_from_leave_tab
+                )
+
+            form_duty_main = st.session_state["th_f_category_value"]
+            st.caption(f"✅ चयनित कैटेगरी: **{form_duty_main}**")
+            _is_special_selected = form_duty_main in SPECIAL_DUTY_TYPES
+            # ✅ नई सुविधा: CSS से टैब-रंग मैच नहीं हो रहा था (Streamlit के DOM ढांचे की
+            # वजह से), इसलिए वही भरोसेमंद JS-तरीका इस्तेमाल किया जो पहले से "साप्ताहिक
+            # अवकाश" वाले साइडबार बटन को गुलाबी दिखाने में काम कर रहा है — टैब का असली
+            # टेक्स्ट पढ़कर सीधे रंग व मोटाई (bold) लगाता है, हर 800ms पर दोबारा जांचता है।
+            components.html("""
+                <script>
+                (function() {
+                    function colorizeCategoryTabs() {
+                        try {
+                            var pDoc = window.parent.document;
+                            var tabBtns = pDoc.querySelectorAll('button[data-baseweb="tab"]');
+                            tabBtns.forEach(function(b) {
+                                if (b.innerText && b.innerText.indexOf('मैनुअल ड्यूटी') !== -1) {
+                                    b.style.setProperty('color', '#0B6E1E', 'important');
+                                    var p1 = b.querySelector('p');
+                                    if (p1) {
+                                        p1.style.setProperty('color', '#0B6E1E', 'important');
+                                        p1.style.setProperty('font-weight', '800', 'important');
+                                        p1.style.setProperty('font-size', '1.3rem', 'important');
+                                    }
+                                }
+                                if (b.innerText && b.innerText.indexOf('अवकाश फीडिंग') !== -1) {
+                                    b.style.setProperty('color', '#D6006D', 'important');
+                                    var p2 = b.querySelector('p');
+                                    if (p2) {
+                                        p2.style.setProperty('color', '#D6006D', 'important');
+                                        p2.style.setProperty('font-weight', '800', 'important');
+                                        p2.style.setProperty('font-size', '1.3rem', 'important');
+                                    }
+                                }
+                            });
+                        } catch (e) {}
+                    }
+                    colorizeCategoryTabs();
+                    setInterval(colorizeCategoryTabs, 800);
+                })();
+                </script>
+            """, height=0)
         if thana_selected_nav == "tab1" and _is_special_selected:
             special_date = form_date
             special_duty_main = form_duty_main
@@ -6460,9 +6551,38 @@ else:
             st.markdown(f"### 📅 {assigned_thana} - रिपोर्ट")
 
             th_rep_tab_date, th_rep_tab_name = st.tabs([
-                "📅 **दिनांक अनुसार रिपोर्ट**", "👤 **कर्मी नाम अनुसार रिपोर्ट**"
+                "📅 **दिनांक के अनुसार ड्यूटी रिपोर्ट खोजें**", "👤 **कर्मी के नाम से ड्यूटी रिपोर्ट खोजें**"
             ])
+            
 
+            # ✅ नई सुविधा: सिर्फ इन दोनों रिपोर्ट-सब-टैब का फॉन्ट-साइज़ बड़ा — भरोसेमंद
+            # JS-तरीका (जैसा 'मैनुअल ड्यूटी / अवकाश फीडिंग' टैब में इस्तेमाल हुआ), टेक्स्ट
+            # पढ़कर सीधे साइज़ लगाता है, बाकी पोर्टल के किसी टैब पर कोई असर नहीं।
+            components.html("""
+                <script>
+                (function() {
+                    function enlargeReportTabs() {
+                        try {
+                            var pDoc = window.parent.document;
+                            var tabBtns = pDoc.querySelectorAll('button[data-baseweb="tab"]');
+                            tabBtns.forEach(function(b) {
+                                if (b.innerText && (
+                                    b.innerText.indexOf('दिनांक अनुसार रिपोर्ट') !== -1 ||
+                                    b.innerText.indexOf('कर्मी नाम अनुसार रिपोर्ट') !== -1
+                                )) {
+                                    var p = b.querySelector('p');
+                                    if (p) {
+                                        p.style.setProperty('font-size', '1.3rem', 'important');
+                                    }
+                                }
+                            });
+                        } catch (e) {}
+                    }
+                    enlargeReportTabs();
+                    setInterval(enlargeReportTabs, 800);
+                })();
+                </script>
+            """, height=0)
             # =========================================================================
             # सब-टैब 1: दिनांक अनुसार — पूरे थाने की चयनित अवधि की समस्त ड्यूटी
             # =========================================================================
