@@ -159,6 +159,43 @@ def get_busy_employee_map(thana_list, target_date, conn=None):
 
     return busy_pnos, busy_details_map, leave_span_map
 # ✅ नई सुविधा: ड्यूटी सारांश बॉक्स को रंगीन/आकर्षक बनाने हेतु हेल्पर फंक्शन
+def is_duty_row_currently_active(details_text, r_date_only, r_leave_from, r_leave_to, target_date):
+    """
+    get_busy_employee_map() की एक ही जांच-लॉजिक को एक अकेली पंक्ति (row) पर लागू करता है —
+    ताकि जिन जगहों पर एक कर्मी की कई पंक्तियाँ (पुरानी समाप्त + नई चालू) एक साथ आ सकती हैं,
+    वहाँ सिर्फ वही पंक्ति रखी जाए जो असल में अभी उसे व्यस्त बना रही है।
+    """
+    import re as _re_row_active
+    text = str(details_text or "")
+    now_dt = datetime.now()
+
+    if "वापसी दर्ज होना शेष" in text or (r_leave_to is not None and r_leave_to == date(2099, 12, 31)):
+        return True
+
+    end_dt_candidate = None
+    full_matches = _re_row_active.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', text)
+    if full_matches:
+        last_d, last_t = full_matches[-1]
+        try:
+            end_dt_candidate = datetime.strptime(f"{last_d} {last_t}", "%d-%m-%Y %H:%M")
+        except Exception:
+            end_dt_candidate = None
+    else:
+        time_only_matches = _re_row_active.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', text)
+        if time_only_matches and r_date_only:
+            last_h, last_m = time_only_matches[-1]
+            try:
+                end_dt_candidate = datetime.combine(r_date_only, dt_module.time(int(last_h), int(last_m)))
+            except Exception:
+                end_dt_candidate = None
+        elif r_leave_to:
+            end_dt_candidate = datetime.combine(r_leave_to, dt_module.time(23, 59))
+
+    if end_dt_candidate is None and r_date_only is not None and r_date_only != target_date:
+        return False
+    if end_dt_candidate is not None and end_dt_candidate < now_dt:
+        return False
+    return True
 def style_summary_crosstab(df, header_bg="#FFD700", header_text="#002147", cell_bg="#FFFFFF", hide_index=False):
     def _highlight_total(data):
         styles = pd.DataFrame('', index=data.index, columns=data.columns)
@@ -4695,7 +4732,38 @@ else:
  
                 # ✅ FIX 8: multiselect key — counter से, save पर ++
                 ms_key = f"th_f_staff_{st.session_state.multiselect_key_counter}"
- 
+                # ✅ नई सुविधा: अवकाश व घंटे-आधारित (कार्यालय/संतरी/अन्य ड्यूटी समूह) को छोड़कर
+                # बाकी सभी सामान्य ड्यूटी प्रकार में अब 'प्रस्थान + वापसी निश्चित/अनिश्चित' सुविधा —
+                # बिल्कुल वैसी ही जैसी विशेष ड्यूटी के विवेचना/खेलकूद/सम्बद्धता/अन्य जगह ड्यूटी में है।
+                # जान-बूझकर st.form() के बाहर रखा गया, ताकि रेडियो बटन तुरंत (बिना सबमिट) असर दिखाए।
+                FIXED_TIME_MANUAL_DUTY_TYPES = {
+                    "कार्यालय ड्यूटी", "संतरी ड्यूटी", "अन्य ड्यूटी", "रात्रि गश्त", "पिकेट/गश्त", "आकस्मिक ड्यूटी"
+                }
+                is_new_departure_return_duty = (
+                    not is_leave_selected and form_duty_main not in FIXED_TIME_MANUAL_DUTY_TYPES
+                )
+                manual_departure_dt = None
+                manual_return_known = None
+                manual_return_dt = None
+                if is_new_departure_return_duty:
+                    st.markdown("#### 📅 प्रस्थान एवं वापसी विवरण")
+                    mdep_c1, mdep_c2 = st.columns(2)
+                    with mdep_c1:
+                        mdep_date = st.date_input("प्रस्थान दिनांक", form_date, min_value=date.today(), key="manual_dep_date_v1")
+                        mdep_time = st.time_input("प्रस्थान समय", value=dt_module.time(9, 0), key="manual_dep_time_v1")
+                        manual_departure_dt = datetime.combine(mdep_date, mdep_time)
+                    with mdep_c2:
+                        manual_return_known = st.radio(
+                            "क्या वापसी की दिनांक/समय अभी निश्चित है?",
+                            ["नहीं (अभी अनिश्चित है)", "हाँ (दिनांक/समय पता है)"],
+                            key="manual_return_known_v1"
+                        )
+                        if manual_return_known == "हाँ (दिनांक/समय पता है)":
+                            mret_date = st.date_input("वापसी दिनांक", form_date, key="manual_ret_date_v1")
+                            mret_time = st.time_input("वापसी समय", value=dt_module.time(18, 0), key="manual_ret_time_v1")
+                            manual_return_dt = datetime.combine(mret_date, mret_time)
+                    if manual_return_known == "नहीं (अभी अनिश्चित है)":
+                        st.info("ℹ️ वापसी बाद में '🔙 वापसी दर्ज करें' टैब से दर्ज करें — तभी यह कर्मी दोबारा उपलब्ध सूची में आएगा।")
                 with st.form("th_manual_form_v6"):
                     if available_count == 0:
                         st.warning(f"⚠️ {form_date.strftime('%d-%m-%Y')} को इस थाने के सभी कर्मियों की ड्यूटी / अवकाश पहले से लग चुका है।")
@@ -7275,15 +7343,20 @@ else:
 
                         # ✅ FIX: पहले यहाँ अपनी अलग (डुप्लिकेट) समय-जांच लॉजिक थी, जो बाकी
                         # पोर्टल से अलग व्यवहार करती थी — इसी वजह से कभी-कभी समय बीत जाने के
-                        # बाद भी कर्मी 'मैनुअल/अवकाश' सूची में दिखता रह जाता था। अब यहाँ भी वही
-                        # एक साझा फंक्शन (get_busy_employee_map) इस्तेमाल होगा जो पूरे पोर्टल
-                        # में हर जगह इस्तेमाल होता है — ताकि हमेशा एक जैसा, सही नतीजा मिले।
-                        th_live_busy_pnos, _, _ = get_busy_employee_map(assigned_thana, date.today())
-                        df_today_all['__pno_clean__'] = df_today_all['PNO_temp'].apply(norm_pno)
-                        df_today_all = df_today_all[
-                            df_today_all['__pno_clean__'].isin(th_live_busy_pnos)
-                        ].reset_index(drop=True)
-                        df_today_all = df_today_all.drop(columns=['__duty_date__', 'PNO_temp', '__pno_clean__'])
+                       # ✅ FIX: पहले सिर्फ PNO मिलाकर फ़िल्टर होता था — इससे एक ही कर्मी की
+                        # पुरानी (समय बीत चुकी) व नई (अभी चालू) — दोनों पंक्तियाँ एक साथ रह
+                        # जाती थीं (जैसे कल 08-16 वाली शिफ्ट + आज 16-22 वाली शिफ्ट दोनों दिखना)।
+                        # अब हर पंक्ति को अलग-अलग, उसके अपने समय के आधार पर जांचा जाता है —
+                        # सिर्फ वही पंक्ति रहेगी जो अभी सच में सक्रिय (active) है।
+                        _today_th = date.today()
+                        df_today_all['__is_active__'] = df_today_all.apply(
+                            lambda r: is_duty_row_currently_active(
+                                r['ड्यूटी विवरण'], r['__duty_date__'], r['अवकाश से'], r['अवकाश तक'], _today_th
+                            ),
+                            axis=1
+                        )
+                        df_today_all = df_today_all[df_today_all['__is_active__']].reset_index(drop=True)
+                        df_today_all = df_today_all.drop(columns=['__duty_date__', 'PNO_temp', '__is_active__'])
 
                         if df_today_all.empty:
                             st.info(
