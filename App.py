@@ -454,6 +454,9 @@ def render_hierarchy_live_summary(scope_label, thana_list, widget_key_prefix):
         import re as _re_h2
         busy_pnos_h2 = set()
         for r_pno_h2, r_details_h2, r_date_h2 in cursor_h2.fetchall():
+            if "वापसी दर्ज होना शेष" in (r_details_h2 or ""):
+                busy_pnos_h2.add(norm_pno(r_pno_h2))
+                continue
             end_dt_h2 = None
             full_m_h2 = _re_h2.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_h2 or "")
             if full_m_h2:
@@ -682,6 +685,10 @@ def update_weekly_off_cycle(thana_name, pno_number, emp_name, rank_name, duty_da
     चक्र की पहली ड्यूटी-तिथि से +6 दिन बाद अवकाश तय होता है; चक्र के भीतर दोबारा ड्यूटी
     लगने से अवकाश-तिथि नहीं बदलती; अवकाश-तिथि निकलने के बाद अगली ड्यूटी नया चक्र शुरू करती है।
     """
+    # ✅ नई सुविधा: होमगार्ड/पी0आर0डी0 (व उनके महिला वैरिएंट) का साप्ताहिक अवकाश-चक्र
+    # बिल्कुल नहीं बनेगा — इन पदनामों पर साप्ताहिक अवकाश लागू ही नहीं होता।
+    if str(rank_name or "").strip() in {"होमगार्ड", "होमगार्ड(महिला)", "पी0आर0डी0", "पी0आर0डी0(महिला)"}:
+        return
     pno_clean = norm_pno(pno_number)
     conn_wo = get_db_connection()
     if conn_wo is None:
@@ -1031,7 +1038,8 @@ def check_and_initialize_database():
         """)
         for col_sql in [
             "ALTER TABLE duty_allocations ADD COLUMN leave_from DATE DEFAULT NULL",
-            "ALTER TABLE duty_allocations ADD COLUMN leave_to DATE DEFAULT NULL"
+            "ALTER TABLE duty_allocations ADD COLUMN leave_to DATE DEFAULT NULL",
+            "ALTER TABLE duty_allocations ADD COLUMN allocated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
         ]:
             try:
                 cursor.execute(col_sql)
@@ -1229,9 +1237,7 @@ SPECIAL_DUTY_TYPES = [
     "साइबर हेल्पडेस्क ड्यूटी",
     "मेडिकल ड्यूटी (पुरुष)",
     "मेडिकल ड्यूटी (महिला)",
-    "दिवसाधिकारी",
-    "रात्रि अधिकारी",
-    "दिवसाधिकारी / रात्रि अधिकारी",
+    "निगरानी ड्यूटी",
     "डाक ड्यूटी",
     "मिशन शक्ति टीम ड्यूटी",
     "थाना प्रभारी हमराह ड्यूटी",
@@ -1245,7 +1251,7 @@ DUTY_TYPES = [
     "सीसीटीएनएस / कम्प्यूटर ड्यूटी", "कार्यालय ड्यूटी","रिजर्व ड्यूटी", "संतरी ड्यूटी", "कोर्ट ड्यूटी",
     "समन तामीला", "तफ्तीश/जांच", "चाइल्डकेयर अवकाश", "पितृत्व अवकाश",
     "मातृत्व अवकाश", "आकस्मिक अवकाश", "प्रसूति अवकाश", "उपार्जित अवकाश",
-    "सामान्य अवकाश", "गैर हाजिर", "निलम्बित", "अन्य"
+    "सामान्य अवकाश", "मेडिकल अवकाश", "गैर हाजिर", "निलम्बित", "अन्य"
 ] + SPECIAL_DUTY_TYPES
 
 # ✅ नई सुविधा: कर्मी जोड़ते समय नामित की जाने वाली ड्यूटी प्रकार सूची
@@ -1649,46 +1655,29 @@ else:
                     cursor_hq_summary.execute("SET NAMES utf8mb4;")
                     cursor_hq_summary.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
                     hq_summary_custom_pts = set([r[0] for r in cursor_hq_summary.fetchall()])
-                    # ✅ FIX: अब emp_name व thana भी साथ लाएँगे (नाम-सूची व थाना-जानकारी दिखाने हेतु)
-                    q_hq_all = "SELECT emp_name, pno_number, rank_name, duty_details, thana FROM duty_allocations WHERE duty_date = %s"
-                    df_hq_all = pd.read_sql(q_hq_all, conn_hq_summary, params=[hq_summary_view_date])
 
-                    cursor_hq_summary.execute("SELECT pno_number, emp_name, designation FROM employees")
+                    cursor_hq_summary.execute("SELECT pno_number, emp_name, designation, Thana FROM employees")
                     df_hq_rem_emp = pd.DataFrame(
-                        cursor_hq_summary.fetchall(), columns=['pno_number', 'emp_name', 'designation']
+                        cursor_hq_summary.fetchall(), columns=['pno_number', 'emp_name', 'designation', 'Thana']
                     )
-                    yesterday_hq_rem = hq_summary_view_date - dt_module.timedelta(days=1)
-                    cursor_hq_summary.execute("""
-                        SELECT pno_number, duty_details, duty_date FROM duty_allocations
-                        WHERE duty_date IN (%s, %s)
-                        OR (leave_from IS NOT NULL AND leave_to IS NOT NULL AND leave_from <= %s AND leave_to >= %s)
-                    """, (hq_summary_view_date, yesterday_hq_rem, hq_summary_view_date, hq_summary_view_date))
-                    import re as _re_hq_rem
-                    hq_busy_pnos_rem = set()
-                    for r_pno_hr, r_details_hr, r_date_hr in cursor_hq_summary.fetchall():
-                        end_dt_hr = None
-                        full_matches_hr = _re_hq_rem.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_hr or "")
-                        if full_matches_hr:
-                            last_d_hr, last_t_hr = full_matches_hr[-1]
-                            try:
-                                end_dt_hr = datetime.strptime(f"{last_d_hr} {last_t_hr}", "%d-%m-%Y %H:%M")
-                            except Exception:
-                                end_dt_hr = None
-                        else:
-                            time_only_hr = _re_hq_rem.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details_hr or "")
-                            r_date_only_hr = r_date_hr.date() if isinstance(r_date_hr, datetime) else r_date_hr
-                            if time_only_hr and r_date_only_hr:
-                                last_h_hr, last_m_hr = time_only_hr[-1]
-                                try:
-                                    end_dt_hr = datetime.combine(r_date_only_hr, dt_module.time(int(last_h_hr), int(last_m_hr)))
-                                except Exception:
-                                    end_dt_hr = None
-                        if end_dt_hr is not None and end_dt_hr < datetime.now():
-                            continue
-                        hq_busy_pnos_rem.add(norm_pno(r_pno_hr))
+                    df_hq_rem_emp['pno_clean'] = df_hq_rem_emp['pno_number'].apply(norm_pno)
+
+                    # ✅ FIX: पहले 'df_hq_all' सिर्फ duty_date = आज वाली पंक्तियाँ लाता था — इसलिए
+                    # जिन कर्मियों की विशेष ड्यूटी (सम्बद्धता/विवेचना/खेलकूद/अन्य जगह ड्यूटी) कई दिन
+                    # पहले शुरू हुई थी और अभी भी चालू है (leave_from/leave_to सीमा में), वे यहाँ
+                    # "ड्यूटी में लगे" सूची में कभी नहीं दिखते थे — न व्यस्त, न उपलब्ध। अब पूरे पोर्टल
+                    # जैसे ही साझा फंक्शन से — सही व हर जगह सुसंगत नतीजा मिलेगा।
+                    hq_busy_pnos_rem, hq_busy_details_rem, _ = get_busy_employee_map(
+                        THANA_LIST, hq_summary_view_date, conn=conn_hq_summary
+                    )
                     conn_hq_summary.close()
 
-                    df_hq_rem_emp['pno_clean'] = df_hq_rem_emp['pno_number'].apply(norm_pno)
+                    df_hq_all = df_hq_rem_emp[df_hq_rem_emp['pno_clean'].isin(hq_busy_pnos_rem)].copy()
+                    df_hq_all['duty_details'] = df_hq_all['pno_clean'].map(hq_busy_details_rem)
+                    df_hq_all = df_hq_all.rename(columns={'designation': 'rank_name', 'Thana': 'thana'})[
+                        ['emp_name', 'pno_number', 'rank_name', 'duty_details', 'thana']
+                    ]
+
                     df_hq_rem_available = df_hq_rem_emp[~df_hq_rem_emp['pno_clean'].isin(hq_busy_pnos_rem)]
                     if not df_hq_rem_available.empty:
                         hq_rem_row = {'क्र0सं0': 1}
@@ -1996,6 +1985,9 @@ else:
                                     import re as _re_hq_remaining_pre
                                     hq_remaining_busy_pnos_pre = set()
                                     for r_pno_hrp, r_details_hrp, r_date_hrp in cursor_hq_remaining_pre.fetchall():
+                                        if "वापसी दर्ज होना शेष" in (r_details_hrp or ""):
+                                            hq_remaining_busy_pnos_pre.add(norm_pno(r_pno_hrp))
+                                            continue
                                         end_dt_hrp = None
                                         full_dt_matches_hrp = _re_hq_remaining_pre.findall(
                                             r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_hrp or ""
@@ -2728,8 +2720,11 @@ else:
             if conn_hq_wo is not None:
                 try:
                     cursor_hq_wo = conn_hq_wo.cursor()
-                    cursor_hq_wo.execute("SET NAMES utf8mb4;")
-                    q_hq_wo_today = "SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date FROM weekly_off_tracking WHERE weekly_off_date = %s"
+                    q_hq_wo_today = (
+                        "SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date "
+                        "FROM weekly_off_tracking WHERE weekly_off_date = %s "
+                        "AND rank_name NOT IN ('होमगार्ड', 'होमगार्ड(महिला)', 'पी0आर0डी0', 'पी0आर0डी0(महिला)')"
+                    )
                     q_hq_wo_params = [hq_wo_view_date]
                     if hq_wo_thana_filter != "जनपद के सभी थाने":
                         q_hq_wo_today += " AND thana_name = %s"
@@ -3300,6 +3295,9 @@ else:
                         import re as _re_h
                         h_busy_pnos = set()
                         for r_pno_h, r_details_h, r_date_h in cursor_h.fetchall():
+                            if "वापसी दर्ज होना शेष" in (r_details_h or ""):
+                                h_busy_pnos.add(norm_pno(r_pno_h))
+                                continue
                             end_dt_h = None
                             full_matches_h = _re_h.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_h or "")
                             if full_matches_h:
@@ -3527,6 +3525,9 @@ else:
                     import re as _re_c_rem
                     c_busy_pnos_rem = set()
                     for r_pno_cr, r_details_cr, r_date_cr in cursor_c_summary.fetchall():
+                        if "वापसी दर्ज होना शेष" in (r_details_cr or ""):
+                            c_busy_pnos_rem.add(norm_pno(r_pno_cr))
+                            continue
                         end_dt_cr = None
                         full_matches_cr = _re_c_rem.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_cr or "")
                         if full_matches_cr:
@@ -3731,6 +3732,9 @@ else:
                                     import re as _re_c_remaining_pre
                                     c_remaining_busy_pnos_pre = set()
                                     for r_pno_crp, r_details_crp, r_date_crp in cursor_c_remaining_pre.fetchall():
+                                        if "वापसी दर्ज होना शेष" in (r_details_crp or ""):
+                                            c_remaining_busy_pnos_pre.add(norm_pno(r_pno_crp))
+                                            continue
                                         end_dt_crp = None
                                         full_dt_matches_crp = _re_c_remaining_pre.findall(
                                             r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_crp or ""
@@ -4003,7 +4007,8 @@ else:
             special_date = form_date
             special_duty_main = form_duty_main
 
-            special_is_officer = special_duty_main in {"दिवसाधिकारी", "रात्रि अधिकारी", "दिवसाधिकारी / रात्रि अधिकारी"}
+            special_is_officer = False  # ✅ दिवसाधिकारी/रात्रि अधिकारी हेड व उप-निरीक्षक वैलिडेशन हटाया गया
+            is_nigrani_duty = (special_duty_main == "निगरानी ड्यूटी")
             is_sentry_duty = (special_duty_main == "संतरी ड्यूटी")
             is_female_only_special_duty = is_female_only_special_duty_type(special_duty_main)
             is_homeguard_duty = (special_duty_main == "होमगार्ड ड्यूटी")
@@ -4293,10 +4298,51 @@ else:
             # सी0सी0यू0 टीम / सी0पी0यू0 टीम — इनमें भी दो अलग-अलग दिनांक+समय (प्रारम्भ व समाप्ति) फील्ड आएँगे
             is_dual_datetime_duty = special_duty_main in {
                 "डाक ड्यूटी", "थाना प्रभारी हमराह ड्यूटी", "जनशिकायत हेल्पडेस्क ड्यूटी",
-                "सी0सी0यू0 टीम", "सी0पी0यू0 टीम (कम्युनिटी पुलिसिंग यूनिट)", "मेडिकल ड्यूटी (पुरुष)"
+                "सी0सी0यू0 टीम", "सी0पी0यू0 टीम (कम्युनिटी पुलिसिंग यूनिट)", "मेडिकल ड्यूटी (पुरुष)", "साइबर हेल्पडेस्क ड्यूटी"
             }
             if special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty or is_dual_datetime_duty:
                 st.markdown("#### ⏰ ड्यूटी समय-सीमा")
+            if is_nigrani_duty:
+                st.markdown("#### ⏰ निगरानी ड्यूटी — समय चुनें (फिक्स 6 घण्टे)")
+                _now_dt_nigrani = datetime.now()
+                if special_date == date.today():
+                    _base_dt_nigrani = _now_dt_nigrani
+                else:
+                    _base_dt_nigrani = datetime.combine(special_date, dt_module.time(0, 0))
+                _minute_rem_nigrani = _base_dt_nigrani.minute % 15
+                if _minute_rem_nigrani != 0 or _base_dt_nigrani.second > 0:
+                    _base_dt_nigrani = (_base_dt_nigrani + dt_module.timedelta(minutes=(15 - _minute_rem_nigrani))).replace(second=0, microsecond=0)
+                else:
+                    _base_dt_nigrani = _base_dt_nigrani.replace(second=0, microsecond=0)
+
+                nigrani_time_options = []
+                _slot_cursor_nigrani = _base_dt_nigrani
+                _day_end_cap_nigrani = datetime.combine(special_date, dt_module.time(23, 45))
+                while _slot_cursor_nigrani <= _day_end_cap_nigrani:
+                    nigrani_time_options.append(_slot_cursor_nigrani.time())
+                    _slot_cursor_nigrani += dt_module.timedelta(minutes=15)
+
+                if not nigrani_time_options:
+                    st.warning("⚠️ चयनित दिनांक हेतु अब कोई समय-स्लॉट उपलब्ध नहीं है (दिन समाप्त होने वाला है)। कृपया 'ड्यूटी की दिनांक' में अगली तारीख़ चुनें।")
+                    special_start_date = special_end_date = special_date
+                    special_start_time = special_end_time = None
+                else:
+                    nigrani_start_time = st.selectbox(
+                        "प्रारम्भ समय चुनें (15-15 मिनट के अंतराल पर)", nigrani_time_options,
+                        format_func=lambda t: t.strftime('%H:%M'), key="nigrani_start_time_v1"
+                    )
+                    nigrani_start_dt = datetime.combine(special_date, nigrani_start_time)
+                    nigrani_end_dt = nigrani_start_dt + dt_module.timedelta(hours=6)
+                    st.text_input(
+                        "समाप्ति समय (स्वतः — प्रारम्भ + ठीक 6 घण्टे)",
+                        value=nigrani_end_dt.strftime('%d-%m-%Y %H:%M'), disabled=True, key="nigrani_end_display_v1"
+                    )
+                    special_start_date = nigrani_start_dt.date()
+                    special_start_time = nigrani_start_dt.time()
+                    special_end_date = nigrani_end_dt.date()
+                    special_end_time = nigrani_end_dt.time()
+            elif special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty or is_dual_datetime_duty:
+                st.markdown("#### ⏰ ड्यूटी समय-सीमा")   
                 if is_female_only_special_duty:
                     st.info("📌 यह ड्यूटी केवल महिला कर्मियों के लिए है, इसलिए समय-सीमा भी दर्ज की जाएगी ताकि ड्यूटी समाप्त होने पर फिर से उपलब्ध दिखाया जा सके।")
                 elif is_homeguard_duty:
@@ -4389,7 +4435,7 @@ else:
                     # ✅ नई सुविधा: अब सिर्फ चयनित पारी (दिन/रात्रि) वाले होमगार्ड ही दिखेंगे
                     if hg_prd_shift_choice and hg_prd_shift_choice != "-- चयन करें --":
                         df_special_employees = df_special_employees[
-                            df_special_employees['shift_type'] == hg_prd_shift_choice
+                            df_special_employees['shift_type'].astype(str).str.strip() == hg_prd_shift_choice.strip()
                         ].copy()
                         st.info(f"📌 यह विकल्प केवल '{hg_prd_shift_choice}' हेतु नामित 'होमगार्ड' कर्मियों के लिए दिखाया जा रहा है।")
                     else:
@@ -4402,7 +4448,7 @@ else:
                     # ✅ नई सुविधा: अब सिर्फ चयनित पारी (दिन/रात्रि) वाले पी0आर0डी0 ही दिखेंगे
                     if hg_prd_shift_choice and hg_prd_shift_choice != "-- चयन करें --":
                         df_special_employees = df_special_employees[
-                            df_special_employees['shift_type'] == hg_prd_shift_choice
+                            df_special_employees['shift_type'].astype(str).str.strip() == hg_prd_shift_choice.strip()
                         ].copy()
                         st.info(f"📌 यह विकल्प केवल '{hg_prd_shift_choice}' हेतु नामित 'पी0आर0डी0' कर्मियों के लिए दिखाया जा रहा है।")
                     else:
@@ -4554,7 +4600,7 @@ else:
                                     cursor_save_special = conn_save_special.cursor()
                                     cursor_save_special.execute("SET NAMES utf8mb4;")
                                     full_duty_string = special_duty_main
-                                    if (special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty or is_dual_datetime_duty) and special_start_date and special_end_date:
+                                    if (is_nigrani_duty or special_is_officer or is_female_only_special_duty or is_homeguard_duty or is_prd_duty or is_dual_datetime_duty) and special_start_date and special_end_date:
                                         start_dt = dt_module.datetime.combine(special_start_date, special_start_time or dt_module.time(8, 0))
                                         end_dt = dt_module.datetime.combine(special_end_date, special_end_time or dt_module.time(20, 0))
                                         full_duty_string += f" | {start_dt.strftime('%d-%m-%Y %H:%M')} से {end_dt.strftime('%d-%m-%Y %H:%M')}"
@@ -5047,16 +5093,37 @@ else:
                                                 f" | {datetime.combine(l_start, l_start_time).strftime('%d-%m-%Y %H:%M')} से "
                                                 f"{datetime.combine(l_end, l_end_time).strftime('%d-%m-%Y %H:%M')}"
                                             )
+                                        elif is_new_departure_return_duty and manual_departure_dt:
+                                            # ✅ FIX: प्रस्थान/वापसी की जानकारी अब असल में सेव होगी —
+                                            # पहले यह जानकारी सिर्फ स्क्रीन पर दिखती थी, सेव होते वक़्त
+                                            # पूरी तरह छूट जाती थी (इसीलिए न तारीख़ सेव होती थी, न
+                                            # 'वापसी दर्ज करें' टैब में दिखता था, न सही समय पर खाली होता था)।
+                                            full_duty_string += f" | प्रस्थान: {manual_departure_dt.strftime('%d.%m.%Y %H:%M')}"
+                                            if manual_return_known == "हाँ (दिनांक/समय पता है)" and manual_return_dt:
+                                                full_duty_string += f" | वापसी: {manual_return_dt.strftime('%d-%m-%Y %H:%M')}"
+                                                l_start = manual_departure_dt.date()
+                                                l_end = manual_return_dt.date()
+                                            else:
+                                                full_duty_string += " | (वापसी दर्ज होना शेष)"
+                                                l_start = manual_departure_dt.date()
+                                                l_end = date(2099, 12, 31)
                                         else:
                                             l_start = l_end = form_date
  
                                         conflict_found = False
-                                        _mn_cursor_date = l_start
                                         _mn_busy_all = set()
-                                        while _mn_cursor_date <= l_end:
-                                            _mn_bp, _mn_bd, _ = get_busy_employee_map(assigned_thana, _mn_cursor_date, conn=conn)
+                                        if l_end == date(2099, 12, 31):
+                                            # ✅ FIX: अनिश्चित-वापसी (2099 sentinel) में सिर्फ प्रस्थान
+                                            # वाली तारीख़ जांचें — l_start से l_end तक लूप चलाना यहाँ
+                                            # व्यावहारिक रूप से अनन्त समय लेगा।
+                                            _mn_bp, _mn_bd, _ = get_busy_employee_map(assigned_thana, l_start, conn=conn)
                                             _mn_busy_all |= _mn_bp
-                                            _mn_cursor_date += dt_module.timedelta(days=1)
+                                        else:
+                                            _mn_cursor_date = l_start
+                                            while _mn_cursor_date <= l_end:
+                                                _mn_bp, _mn_bd, _ = get_busy_employee_map(assigned_thana, _mn_cursor_date, conn=conn)
+                                                _mn_busy_all |= _mn_bp
+                                                _mn_cursor_date += dt_module.timedelta(days=1)
                                         for ui_item in selected_ui_labels:
                                             t_pno = ui_to_pno_map.get(ui_item) or ui_to_pno_map_avail.get(ui_item)
                                             if not t_pno:
@@ -5068,8 +5135,8 @@ else:
  
                                         if not conflict_found:
                                             inserted_counter = 0
-                                            lf = l_start if "अवकाश" in form_duty_main else None
-                                            lt = l_end if "अवकाश" in form_duty_main else None
+                                            lf = l_start if ("अवकाश" in form_duty_main or is_new_departure_return_duty) else None
+                                            lt = l_end if ("अवकाश" in form_duty_main or is_new_departure_return_duty) else None
  
                                             for ui_item in selected_ui_labels:
                                                 t_pno = ui_to_pno_map.get(ui_item) or ui_to_pno_map_avail.get(ui_item)
@@ -5083,7 +5150,9 @@ else:
                                                 if lf and lt:
                                                     cancel_upcoming_weekly_off_if_needed(assigned_thana, t_pno, lf)
  
-                                                if lf and lt:
+                                                if lf and lt and lt != date(2099, 12, 31):
+                                                    # ✅ मौजूदा व्यवहार (अवकाश व वापसी-निश्चित प्रस्थान ड्यूटी) —
+                                                    # पूरी अवधि की हर तारीख़ पर एक-एक रिकॉर्ड सेव होगा
                                                     current_d = lf
                                                     while current_d <= lt:
                                                         q_insert_m = """
@@ -5103,33 +5172,39 @@ else:
                                                         ])
                                                         import datetime as _dt
                                                         current_d += _dt.timedelta(days=1)
+                                                    if is_new_departure_return_duty:
+                                                        update_weekly_off_cycle(
+                                                            assigned_thana, t_pno, t_meta['emp_name'],
+                                                            t_meta['designation'], lt, full_duty_string
+                                                        )
                                                 else:
+                                                    # ✅ नई सुविधा: वापसी-अनिश्चित प्रस्थान ड्यूटी (2099 sentinel) —
+                                                    # सिर्फ एक ही रिकॉर्ड, प्रस्थान-तारीख़ पर, leave_from/leave_to
+                                                    # सहित — वापसी दर्ज करने तक हमेशा 'व्यस्त' दिखेगा।
+                                                    _ins_duty_date = lf if lf is not None else form_date
                                                     q_insert_m = """
                                                         INSERT INTO duty_allocations
                                                         (duty_date, pno_number, emp_name, rank_name, thana, duty_details, leave_from, leave_to)
-                                                        VALUES (%s, %s, %s, %s, %s, %s, NULL, NULL)
+                                                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                                                         ON DUPLICATE KEY UPDATE
-                                                        duty_details=%s, thana=%s, emp_name=%s, rank_name=%s
+                                                        duty_details=%s, leave_from=%s, leave_to=%s,
+                                                        thana=%s, emp_name=%s, rank_name=%s
                                                     """
                                                     cursor.execute(q_insert_m, [
-                                                        form_date, t_pno, t_meta['emp_name'],
+                                                        _ins_duty_date, t_pno, t_meta['emp_name'],
                                                         t_meta['designation'], assigned_thana, full_duty_string,
-                                                        full_duty_string, assigned_thana,
-                                                        t_meta['emp_name'], t_meta['designation']
+                                                        lf, lt,
+                                                        full_duty_string, lf, lt,
+                                                        assigned_thana, t_meta['emp_name'], t_meta['designation']
                                                     ])
-                                                    # ✅ नई सुविधा: साप्ताहिक अवकाश चक्र अपडेट — सिर्फ इस
-                                                    # else-शाखा (गैर-अवकाश, यानी single-date सामान्य ड्यूटी)
-                                                    # में, और वह भी "अवकाश"(किसी भी प्रकार)/"गैर हाजिर"/
-                                                    # "निलम्बित" को छोड़कर बाकी सभी ड्यूटी पर लागू।
-                                                    if "अवकाश" not in form_duty_main and form_duty_main not in ["गैर हाजिर", "निलम्बित"]:
+                                                    if is_new_departure_return_duty:
+                                                        pass  # वापसी अनिश्चित — चक्र यहाँ शुरू नहीं होगा, Tab9 में होगा
+                                                    elif "अवकाश" not in form_duty_main and form_duty_main not in ["गैर हाजिर", "निलम्बित"]:
                                                         update_weekly_off_cycle(
                                                             assigned_thana, t_pno, t_meta['emp_name'],
                                                             t_meta['designation'], form_date, full_duty_string
                                                         )
                                                     elif form_duty_main in ["गैर हाजिर", "निलम्बित"]:
-                                                        # ✅ नई सुविधा: गैर हाजिर/निलम्बित होने पर भी — यदि
-                                                        # पहले से कोई साप्ताहिक अवकाश इस तारीख़ पर या उसके बाद
-                                                        # तय था, तो वह पुराना चक्र रद्द हो जाएगा।
                                                         cancel_upcoming_weekly_off_if_needed(assigned_thana, t_pno, form_date)
                                                 inserted_counter += 1
  
@@ -6550,8 +6625,8 @@ else:
         elif thana_selected_nav == "tab4":
             st.markdown(f"### 📅 {assigned_thana} - रिपोर्ट")
 
-            th_rep_tab_date, th_rep_tab_name = st.tabs([
-                "📅 **दिनांक के अनुसार ड्यूटी रिपोर्ट खोजें**", "👤 **कर्मी के नाम से ड्यूटी रिपोर्ट खोजें**"
+            th_rep_tab_date, th_rep_tab_name, th_rep_tab_weekly = st.tabs([
+                "📅 **दिनांक अनुसार ड्यूटी रिपोर्ट**", "👤 **कर्मी नाम अनुसार ड्यूटी रिपोर्ट**", "🗓️ **साप्ताहिक ड्यूटी रिपोर्ट**"
             ])
             
 
@@ -6739,7 +6814,199 @@ else:
                         use_container_width=True,
                         key="th_name_range_download_btn_v1"
                     )
+            with th_rep_tab_weekly:
+                st.caption(
+                    "ℹ️ एक दिनांक चुनें — उसी दिनांक तक के पिछले 7 दिन (उसी दिनांक सहित) की "
+                    "सभी कर्मियों की दैनिक ड्यूटी-घण्टे रिपोर्ट बनेगी। जो कर्मी सम्बद्धता/विवेचना/"
+                    "अन्य जगह जैसी बाह्य ड्यूटी पर गए हैं (चाहे अभी वापस न आए हों, या आ चुके हों) "
+                    "उनके सभी सम्बंधित दिन भी इसमें दिखेंगे।"
+                )
+                week_end_date = st.date_input(
+                    "📅 रिपोर्ट तिथि (सप्ताह की अंतिम तिथि)", date.today(),
+                    max_value=date.today(), key="th_weekly_rep_end_date_v1"
+                )
+                week_start_date = week_end_date - dt_module.timedelta(days=6)
+                st.info(
+                    f"🗓️ सप्ताह अवधि: **{week_start_date.strftime('%d-%m-%Y')}** से "
+                    f"**{week_end_date.strftime('%d-%m-%Y')}** (कुल 7 दिन)"
+                )
 
+                if st.button("🔍 साप्ताहिक रिपोर्ट निकालें", type="primary", use_container_width=True, key="th_weekly_rep_btn_v1"):
+                    conn_th_weekly = get_db_connection()
+                    if conn_th_weekly is not None:
+                        try:
+                            cursor_th_weekly = conn_th_weekly.cursor()
+                            cursor_th_weekly.execute("SET NAMES utf8mb4;")
+                            cursor_th_weekly.execute(
+                                "SELECT pno_number, emp_name, designation FROM employees WHERE Thana = %s ORDER BY designation, emp_name ASC",
+                                [assigned_thana]
+                            )
+                            df_th_weekly_emp = pd.DataFrame(
+                                cursor_th_weekly.fetchall(), columns=['pno_number', 'emp_name', 'designation']
+                            )
+                            df_th_weekly_emp['pno_clean'] = df_th_weekly_emp['pno_number'].apply(norm_pno)
+
+                            # ✅ FIX: पहले सिर्फ 'duty_date BETWEEN' वाली पंक्तियाँ आती थीं — इसलिए
+                            # सम्बद्धता/विवेचना/समन तामीला जैसी बाह्य ड्यूटी (जो सिर्फ एक ही पंक्ति,
+                            # leave_from/leave_to सीमा सहित, सेव होती है) के बीच के/बाद के दिन कभी
+                            # नहीं दिखते थे — चाहे कर्मी अभी वापस न आया हो, या आ चुका हो। अब leave_from-
+                            # leave_to सीमा से भी मैच होगा। allocated_at भी लाएँगे ताकि बिना-समय वाली
+                            # ड्यूटी के असली सेव-समय से घण्टे निकाले जा सकें।
+                            cursor_th_weekly.execute("""
+                                SELECT pno_number, duty_date, duty_details, leave_from, leave_to, allocated_at
+                                FROM duty_allocations
+                                WHERE thana = %s AND (
+                                    duty_date BETWEEN %s AND %s
+                                    OR (leave_from IS NOT NULL AND leave_to IS NOT NULL AND leave_from <= %s AND leave_to >= %s)
+                                )
+                            """, [assigned_thana, week_start_date, week_end_date, week_end_date, week_start_date])
+                            weekly_rows = cursor_th_weekly.fetchall()
+                            cursor_th_weekly.close()
+                            conn_th_weekly.close()
+
+                            import re as _re_weekly_hrs
+
+                            def _compute_day_cell(rows_for_day, day_d):
+                                if not rows_for_day:
+                                    return ""
+                                total_hours = 0.0
+                                found_hours = False
+                                is_leave_day = False
+                                leave_label = ""
+                                is_span_duty = False
+                                generic_duty = False
+                                for txt_raw, r_lf, r_lt, r_alloc, matched_exact, matched_span in rows_for_day:
+                                    txt = str(txt_raw or "")
+                                    if any(m in txt for m in ["अवकाश", "गैर हाजिर", "निलम्बित"]):
+                                        is_leave_day = True
+                                        for lbl in ["चाइल्डकेयर अवकाश", "पितृत्व अवकाश", "मातृत्व अवकाश",
+                                                    "आकस्मिक अवकाश", "प्रसूति अवकाश", "उपार्जित अवकाश",
+                                                    "सामान्य अवकाश", "मेडिकल अवकाश", "गैर हाजिर", "निलम्बित"]:
+                                            if lbl in txt:
+                                                leave_label = lbl
+                                                break
+                                        continue
+                                    # ✅ नई सुविधा: बाह्य ड्यूटी स्पैन का ऐसा दिन जो असली प्रविष्टि-तारीख़
+                                    # नहीं है (सिर्फ leave_from-leave_to सीमा में आता है) — पूरे दिन का
+                                    # लेबल दिखाएँ, घंटे न गढ़ें (चाहे अभी वापस न आया हो या आ चुका हो)।
+                                    if matched_span and not matched_exact:
+                                        is_span_duty = True
+                                        continue
+                                    full_m = _re_weekly_hrs.search(
+                                        r'(\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2})\s+से\s+(\d{2}-\d{2}-\d{4}\s+\d{1,2}:\d{2})', txt
+                                    )
+                                    if full_m:
+                                        try:
+                                            s_dt = datetime.strptime(full_m.group(1), "%d-%m-%Y %H:%M")
+                                            e_dt = datetime.strptime(full_m.group(2), "%d-%m-%Y %H:%M")
+                                            diff_h = (e_dt - s_dt).total_seconds() / 3600
+                                            if diff_h > 0:
+                                                total_hours += diff_h
+                                                found_hours = True
+                                                continue
+                                        except Exception:
+                                            pass
+                                    bare_m = _re_weekly_hrs.search(
+                                        r'(?<!\d)(\d{1,2}):(\d{2})\s*से\s*(\d{1,2}):(\d{2})(?!\d)', txt
+                                    )
+                                    if bare_m:
+                                        sh, sm, eh, em = map(int, bare_m.groups())
+                                        diff_h = (eh * 60 + em - (sh * 60 + sm)) / 60
+                                        if diff_h <= 0:
+                                            diff_h += 24
+                                        total_hours += diff_h
+                                        found_hours = True
+                                        continue
+                                    # ✅ नई सुविधा: कोई समय-पैटर्न नहीं मिला (जैसे बिना समय वाली ड्यूटी) —
+                                    # असली सेव-समय (allocated_at) से लेकर उसी दिन आधी रात तक गिनें।
+                                    if r_alloc:
+                                        try:
+                                            day_start_dt = datetime.combine(day_d, dt_module.time(0, 0))
+                                            day_next_dt = datetime.combine(day_d + dt_module.timedelta(days=1), dt_module.time(0, 0))
+                                            eff_start = max(r_alloc, day_start_dt)
+                                            eff_start = min(eff_start, day_next_dt)
+                                            diff_h2 = (day_next_dt - eff_start).total_seconds() / 3600
+                                            if diff_h2 > 0:
+                                                total_hours += diff_h2
+                                                found_hours = True
+                                                continue
+                                        except Exception:
+                                            pass
+                                    generic_duty = True
+
+                                if is_leave_day and not found_hours:
+                                    return leave_label or "अवकाश"
+                                if found_hours:
+                                    return f"{round(total_hours, 1)} घण्टे"
+                                if is_span_duty:
+                                    return "ड्यूटी (बाह्य)"
+                                if generic_duty:
+                                    return "ड्यूटी"
+                                return ""
+
+                            week_dates = [week_start_date + dt_module.timedelta(days=i) for i in range(7)]
+                            date_cols = [d.strftime('%d-%m-%Y') for d in week_dates]
+
+                            report_rows = []
+                            for _, emp_r in df_th_weekly_emp.iterrows():
+                                row_dict = {'कर्मी का नाम': emp_r['emp_name'], 'पदनाम': emp_r['designation']}
+                                total_week_hours = 0.0
+                                for d, col_name in zip(week_dates, date_cols):
+                                    rows_for_day = []
+                                    for wr in weekly_rows:
+                                        if norm_pno(wr[0]) != emp_r['pno_clean']:
+                                            continue
+                                        wr_duty_date, wr_details, wr_lf, wr_lt, wr_alloc = wr[1], wr[2], wr[3], wr[4], wr[5]
+                                        matched_exact = (wr_duty_date == d)
+                                        matched_span = (wr_lf is not None and wr_lt is not None and wr_lf <= d <= wr_lt)
+                                        if matched_exact or matched_span:
+                                            rows_for_day.append((wr_details, wr_lf, wr_lt, wr_alloc, matched_exact, matched_span))
+                                    cell_val = _compute_day_cell(rows_for_day, d)
+                                    row_dict[col_name] = cell_val
+                                    if "घण्टे" in cell_val:
+                                        try:
+                                            total_week_hours += float(cell_val.replace(" घण्टे", ""))
+                                        except Exception:
+                                            pass
+                                row_dict['कुल घण्टे (अनुमानित)'] = round(total_week_hours, 1)
+                                report_rows.append(row_dict)
+
+                            df_th_weekly_report = pd.DataFrame(report_rows)
+                            df_th_weekly_report.insert(0, 'क्रम सं.', range(1, len(df_th_weekly_report) + 1))
+                            st.session_state.thana_weekly_report_df = df_th_weekly_report
+                            st.success(
+                                f"✅ {week_start_date.strftime('%d-%m-%Y')} से {week_end_date.strftime('%d-%m-%Y')} "
+                                f"तक की साप्ताहिक रिपोर्ट तैयार है।"
+                            )
+                        except Exception as e_th_weekly:
+                            st.error(f"साप्ताहिक रिपोर्ट त्रुटि: {e_th_weekly}")
+                            if conn_th_weekly.is_connected():
+                                conn_th_weekly.close()
+
+                if st.session_state.get('thana_weekly_report_df') is not None:
+                    df_th_show_weekly = st.session_state.thana_weekly_report_df
+                    st.caption(
+                        "💡 'X घण्टे' = स्पष्ट समय-सीमा या असली सेव-समय से गणना; 'ड्यूटी' = ड्यूटी लगी "
+                        "थी पर समय दर्ज नहीं था; 'ड्यूटी (बाह्य)' = सम्बद्धता/विवेचना जैसी बहु-दिवसीय "
+                        "बाह्य ड्यूटी का हिस्सा (चाहे अभी वापस न आया हो या आ चुका हो); खाली = उस दिन "
+                        "कोई रिकॉर्ड नहीं मिला।"
+                    )
+                    st.dataframe(df_th_show_weekly, use_container_width=True, hide_index=True)
+
+                    import io as _io_weekly_rep
+                    th_weekly_excel_buffer = _io_weekly_rep.BytesIO()
+                    with pd.ExcelWriter(th_weekly_excel_buffer, engine='openpyxl') as writer:
+                        df_th_show_weekly.to_excel(writer, index=False, sheet_name='साप्ताहिक रिपोर्ट')
+                    th_weekly_excel_buffer.seek(0)
+
+                    st.download_button(
+                        label="⬇️ Excel में डाउनलोड करें",
+                        data=th_weekly_excel_buffer,
+                        file_name=f"{assigned_thana}_weekly_report_{week_start_date.strftime('%Y%m%d')}_to_{week_end_date.strftime('%Y%m%d')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                        key="th_weekly_range_download_btn_v1"
+                    )
         # =====================================================================
         # THANA TAB 5: ड्यूटी संशोधन / निरस्तीकरण / प्रतिस्थापन अनुरोध
         # =====================================================================
@@ -7271,9 +7538,6 @@ else:
                         [assigned_thana]
                     )
                     th_summary_custom_pts = set([r[0] for r in cursor_th_summary.fetchall()])
-                    # ✅ FIX: अब emp_name भी साथ लाएँगे ताकि पदवार नाम-सूची दिखाई जा सके
-                    q_th_all = "SELECT emp_name, pno_number, rank_name, duty_details FROM duty_allocations WHERE duty_date = %s AND thana = %s"
-                    df_th_all = pd.read_sql(q_th_all, conn_th_summary, params=[th_view_date, assigned_thana])
 
                     cursor_th_summary.execute(
                         "SELECT pno_number, emp_name, designation FROM employees WHERE Thana = %s",
@@ -7282,40 +7546,24 @@ else:
                     df_th_rem_emp = pd.DataFrame(
                         cursor_th_summary.fetchall(), columns=['pno_number', 'emp_name', 'designation']
                     )
-                    yesterday_th_rem = th_view_date - dt_module.timedelta(days=1)
-                    cursor_th_summary.execute("""
-                        SELECT pno_number, duty_details, duty_date FROM duty_allocations
-                        WHERE thana = %s AND (
-                            duty_date IN (%s, %s)
-                            OR (leave_from IS NOT NULL AND leave_to IS NOT NULL AND leave_from <= %s AND leave_to >= %s)
-                        )
-                    """, (assigned_thana, th_view_date, yesterday_th_rem, th_view_date, th_view_date))
-                    import re as _re_th_rem
-                    th_busy_pnos_rem = set()
-                    for r_pno_tr, r_details_tr, r_date_tr in cursor_th_summary.fetchall():
-                        end_dt_tr = None
-                        full_matches_tr = _re_th_rem.findall(r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_tr or "")
-                        if full_matches_tr:
-                            last_d_tr, last_t_tr = full_matches_tr[-1]
-                            try:
-                                end_dt_tr = datetime.strptime(f"{last_d_tr} {last_t_tr}", "%d-%m-%Y %H:%M")
-                            except Exception:
-                                end_dt_tr = None
-                        else:
-                            time_only_tr = _re_th_rem.findall(r'(?<!\d)(\d{1,2}):(\d{2})(?!\d)', r_details_tr or "")
-                            r_date_only_tr = r_date_tr.date() if isinstance(r_date_tr, datetime) else r_date_tr
-                            if time_only_tr and r_date_only_tr:
-                                last_h_tr, last_m_tr = time_only_tr[-1]
-                                try:
-                                    end_dt_tr = datetime.combine(r_date_only_tr, dt_module.time(int(last_h_tr), int(last_m_tr)))
-                                except Exception:
-                                    end_dt_tr = None
-                        if end_dt_tr is not None and end_dt_tr < datetime.now():
-                            continue
-                        th_busy_pnos_rem.add(norm_pno(r_pno_tr))
+                    df_th_rem_emp['pno_clean'] = df_th_rem_emp['pno_number'].apply(norm_pno)
+
+                    # ✅ FIX: पहले 'df_th_all' सिर्फ duty_date = चयनित-तारीख़ वाली पंक्तियाँ लाता था —
+                    # इसलिए जिन कर्मियों की विशेष ड्यूटी (सम्बद्धता/विवेचना/खेलकूद/अन्य जगह ड्यूटी) कई
+                    # दिन पहले शुरू हुई थी और अभी भी चालू है (leave_from/leave_to सीमा में), वे यहाँ
+                    # "ड्यूटी में लगे" सूची में कभी नहीं दिखते थे — न व्यस्त, न उपलब्ध। अब पूरे पोर्टल
+                    # जैसे ही साझा फंक्शन से — सही व हर जगह सुसंगत नतीजा मिलेगा।
+                    th_busy_pnos_rem, th_busy_details_rem, _ = get_busy_employee_map(
+                        assigned_thana, th_view_date, conn=conn_th_summary
+                    )
                     conn_th_summary.close()
 
-                    df_th_rem_emp['pno_clean'] = df_th_rem_emp['pno_number'].apply(norm_pno)
+                    df_th_all = df_th_rem_emp[df_th_rem_emp['pno_clean'].isin(th_busy_pnos_rem)].copy()
+                    df_th_all['duty_details'] = df_th_all['pno_clean'].map(th_busy_details_rem)
+                    df_th_all = df_th_all.rename(columns={'designation': 'rank_name'})[
+                        ['emp_name', 'pno_number', 'rank_name', 'duty_details']
+                    ]
+
                     df_th_rem_available = df_th_rem_emp[~df_th_rem_emp['pno_clean'].isin(th_busy_pnos_rem)]
                     if not df_th_rem_available.empty:
                         th_rem_row = {'क्र0सं0': 1}
@@ -7538,6 +7786,11 @@ else:
                                     import re as _re_th_remaining_pre
                                     th_remaining_busy_pnos = set()
                                     for r_pno_trp, r_details_trp, r_date_trp in cursor_th_remaining_pre.fetchall():
+                                        # ✅ FIX: 'वापसी दर्ज होना शेष' वाली ड्यूटी को यहाँ पहले पहचाना
+                                        # नहीं जाता था — इसलिए ऐसा कर्मी गलती से "उपलब्ध" दिख जाता था।
+                                        if "वापसी दर्ज होना शेष" in (r_details_trp or ""):
+                                            th_remaining_busy_pnos.add(norm_pno(r_pno_trp))
+                                            continue
                                         end_dt_trp = None
                                         full_dt_matches_trp = _re_th_remaining_pre.findall(
                                             r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', r_details_trp or ""
@@ -7660,6 +7913,7 @@ else:
                         SELECT emp_name, pno_number, mobile_number, duty_point, weekly_off_date
                         FROM weekly_off_tracking
                         WHERE thana_name = %s AND weekly_off_date = %s
+                        AND rank_name NOT IN ('होमगार्ड', 'होमगार्ड(महिला)', 'पी0आर0डी0', 'पी0आर0डी0(महिला)')
                         ORDER BY emp_name ASC
                     """
                     df_wo_today = pd.read_sql(q_wo_today, conn_wo_view, params=[assigned_thana, wo_view_date])
@@ -7668,6 +7922,7 @@ else:
                         SELECT emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date
                         FROM weekly_off_tracking
                         WHERE thana_name = %s AND weekly_off_date >= %s
+                        AND rank_name NOT IN ('होमगार्ड', 'होमगार्ड(महिला)', 'पी0आर0डी0', 'पी0आर0डी0(महिला)')
                         ORDER BY weekly_off_date ASC, emp_name ASC
                     """
                     df_wo_upcoming = pd.read_sql(q_wo_upcoming, conn_wo_view, params=[assigned_thana, date.today()])
