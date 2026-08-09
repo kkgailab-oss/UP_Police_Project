@@ -622,8 +622,14 @@ def categorize_duty_detail(duty_details_text, thana_custom_point_set=None, keywo
         return "अवकाश"
 
     # 2) विशेष ड्यूटी (संतरी, होमगार्ड, महिला हेल्पडेस्क, मेडिकल आदि)
+    # ✅ FIX: पहले 'sp_name in text' — यानी टेक्स्ट में कहीं भी वह शब्द मिल जाए — से
+    # चेक होता था। इससे मैनुअल ड्यूटी के "अतिरिक्त विवरण" (free-text) में गलती से
+    # आया कोई शब्द (जैसे "डाक ड्यूटी", "निगरानी ड्यूटी", "मिशन शक्ति") भी पूरी entry
+    # को "विशेष ड्यूटी" में डाल देता था। असल में हर duty-text हमेशा ड्यूटी-टाइप के
+    # नाम से ही शुरू होता है (मैनुअल हो या विशेष) — इसलिए अब सिर्फ यह जाँचा जाएगा
+    # कि टेक्स्ट उसी नाम से "शुरू" होता है या नहीं — बीच में कहीं भी मिलने से नहीं।
     for sp_name in SPECIAL_DUTY_TYPES:
-        if sp_name in text:
+        if text.startswith(sp_name):
             return "विशेष ड्यूटी"
 
     # 3) ऑटो-ड्यूटी (थाना कस्टम पॉइंट या सामान्य कीवर्ड से मैच)
@@ -768,6 +774,173 @@ def cancel_upcoming_weekly_off_if_needed(thana_name, pno_number, from_date):
                 conn_cwo.close()
         except Exception:
             pass
+
+# ✅ नई सुविधा: "आराम-चक्र" (Rest Cooldown) — यदि किसी कर्मी की कोई एक निश्चित-समय
+# ड्यूटी (मैनुअल/ऑटो/विशेष — अवकाश/गैर-हाजिर/निलम्बित व वापसी-अनिश्चित खुली ड्यूटी
+# हमेशा छोड़कर, होमगार्ड/पी0आर0डी0 भी छोड़कर) लगातार 4 घंटे से ज़्यादा चली हो, तो
+# समाप्ति के बाद अगले 8 घंटे तक वह कर्मी "आराम-अवधि" में गिना जाता है। किसी स्वीकृत
+# 'आराम रद्द' अनुरोध से इसे तुरंत हटाया जा सकता है (देखें ड्यूटी-संशोधन टैब)।
+# ✅ FIX: सामान्य ड्यूटी वाली ट्रिगर-सीमा 4 से बढ़ाकर 6 घंटे की गई (आराम-अवधि 8 घंटे
+# जस-का-तस)। साथ ही खुली/बाह्य ड्यूटी (वापसी-अनिश्चित प्रस्थान) के लिए बिल्कुल नया,
+# अलग नियम — 6 घंटे से ज़्यादा बाहर रहने पर वापसी के बाद 6 घंटे का आराम।
+REST_COOLDOWN_TRIGGER_HOURS = 6
+REST_COOLDOWN_DURATION_HOURS = 8
+LONG_DUTY_REPORT_THRESHOLD_HOURS = 6
+OPEN_ENDED_REST_TRIGGER_HOURS = 6
+OPEN_ENDED_REST_DURATION_HOURS = 6
+_REST_EXCLUDED_RANKS = {"होमगार्ड", "होमगार्ड(महिला)", "पी0आर0डी0", "पी0आर0डी0(महिला)"}
+
+def get_long_duty_rest_cooldown_map(thana_name, target_date, conn=None):
+    """
+    रिटर्न: (cooldown_map, long_duty_report)
+    cooldown_map: {pno_clean: {cooldown_until, trigger_date, trigger_details,
+                                trigger_hours, emp_name, rank_name}} — अभी आराम में
+    long_duty_report: [{...}] — सिर्फ रिपोर्टिंग हेतु, आज के 6+ घंटे वाले सभी कर्मी
+    (चाहे कूलडाउन सक्रिय हो या न हो) — Live Duty Tracker में दिखाने के लिए।
+    """
+    own_conn = False
+    if conn is None:
+        conn = get_db_connection()
+        own_conn = True
+    if conn is None:
+        return {}, []
+    import re as _re_rest
+    cooldown_map = {}
+    long_duty_report = []
+    rows = []
+    overridden = set()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SET NAMES utf8mb4;")
+        cursor.execute(
+            "SELECT LOWER(TRIM(point_name)) FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) = LOWER(TRIM(%s))",
+            [thana_name]
+        )
+        custom_pts = set([r[0] for r in cursor.fetchall()])
+        cursor.execute("""
+            SELECT pno_number, emp_name, rank_name, duty_details, duty_date
+            FROM duty_allocations WHERE thana = %s AND duty_date = %s
+        """, [thana_name, target_date])
+        rows = cursor.fetchall()
+        cursor.execute("""
+            SELECT pno_number, duty_date FROM duty_modification_requests
+            WHERE thana = %s AND request_type = 'आराम रद्द' AND status = 'स्वीकृत'
+        """, [thana_name])
+        overridden = set((norm_pno(r[0]), r[1]) for r in cursor.fetchall())
+        cursor.close()
+    except Exception:
+        pass
+    finally:
+        if own_conn and conn is not None and conn.is_connected():
+            conn.close()
+
+    now_dt = datetime.now()
+    common_kw = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+
+    for r_pno, r_name, r_rank, r_details, r_date in rows:
+        text = str(r_details or "")
+        if str(r_rank or "").strip() in _REST_EXCLUDED_RANKS:
+            continue
+        if categorize_duty_detail(text, custom_pts, common_kw) == "अवकाश":
+            continue
+        if "प्रस्थान:" in text:
+            continue
+        full_matches = _re_rest.findall(
+            r'(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})\s+से\s+(\d{2}-\d{2}-\d{4})\s+(\d{1,2}:\d{2})', text
+        )
+        if not full_matches:
+            continue
+        sd, st_, ed, et_ = full_matches[-1]
+        try:
+            start_dt = datetime.strptime(f"{sd} {st_}", "%d-%m-%Y %H:%M")
+            end_dt = datetime.strptime(f"{ed} {et_}", "%d-%m-%Y %H:%M")
+        except Exception:
+            continue
+        duration_hrs = (end_dt - start_dt).total_seconds() / 3600
+        if duration_hrs <= 0 or now_dt < end_dt:
+            continue
+        pno_c = norm_pno(r_pno)
+
+        if duration_hrs >= LONG_DUTY_REPORT_THRESHOLD_HOURS:
+            long_duty_report.append({
+                "PNO": pno_c, "नाम": r_name, "पदनाम": r_rank,
+                "ड्यूटी विवरण": strip_duty_datetime_range(text),
+                "अवधि (घंटे)": round(duration_hrs, 1),
+                "समाप्ति समय": end_dt.strftime('%d-%m-%Y %H:%M')
+            })
+
+        if duration_hrs > REST_COOLDOWN_TRIGGER_HOURS:
+            cooldown_until = end_dt + dt_module.timedelta(hours=REST_COOLDOWN_DURATION_HOURS)
+            if now_dt >= cooldown_until:
+                continue
+            if (pno_c, r_date) in overridden:
+                continue
+            cooldown_map[pno_c] = {
+                "cooldown_until": cooldown_until, "trigger_date": r_date,
+                "trigger_details": strip_duty_datetime_range(text),
+                "trigger_hours": round(duration_hrs, 1),
+                "emp_name": r_name, "rank_name": r_rank
+            }
+
+    # ✅ नई सुविधा: खुली/बाह्य ड्यूटी (विवेचना/खेलकूद/सम्बद्धता/अन्य जगह — वापसी-
+    # अनिश्चित प्रस्थान) — इनका duty_date हमेशा "प्रस्थान की तारीख़" पर सेव रहता है
+    # (चाहे वापसी महीनों बाद हो), इसलिए इन्हें अलग से — leave_to (असली वापसी-तारीख़)
+    # के आधार पर — ढूंढा जाता है, ताकि पुरानी प्रस्थान-तारीख़ भी सही से मिल जाए।
+    try:
+        conn2 = get_db_connection()
+        if conn2 is not None:
+            cursor2 = conn2.cursor()
+            cursor2.execute("SET NAMES utf8mb4;")
+            yesterday_target = target_date - dt_module.timedelta(days=1)
+            cursor2.execute("""
+                SELECT pno_number, emp_name, rank_name, duty_details, duty_date
+                FROM duty_allocations
+                WHERE thana = %s AND duty_details LIKE %s AND leave_to IN (%s, %s)
+            """, [thana_name, '%वापसी:%', target_date, yesterday_target])
+            open_rows = cursor2.fetchall()
+            cursor2.close()
+            conn2.close()
+
+            for r_pno2, r_name2, r_rank2, r_details2, r_date2 in open_rows:
+                text2 = str(r_details2 or "")
+                if str(r_rank2 or "").strip() in _REST_EXCLUDED_RANKS:
+                    continue
+                dep_m = _re_rest.search(r'प्रस्थान:\s*(\d{2})\.(\d{2})\.(\d{4})\s+(\d{1,2}):(\d{2})', text2)
+                ret_m = _re_rest.search(r'वापसी:\s*(\d{2})-(\d{2})-(\d{4})\s+(\d{1,2}):(\d{2})', text2)
+                if not dep_m or not ret_m:
+                    continue
+                try:
+                    dep_dt = datetime(int(dep_m.group(3)), int(dep_m.group(2)), int(dep_m.group(1)),
+                                       int(dep_m.group(4)), int(dep_m.group(5)))
+                    ret_dt = datetime(int(ret_m.group(3)), int(ret_m.group(2)), int(ret_m.group(1)),
+                                       int(ret_m.group(4)), int(ret_m.group(5)))
+                except Exception:
+                    continue
+                out_duration_hrs = (ret_dt - dep_dt).total_seconds() / 3600
+                if out_duration_hrs <= OPEN_ENDED_REST_TRIGGER_HOURS:
+                    continue
+                pno_c2 = norm_pno(r_pno2)
+                long_duty_report.append({
+                    "PNO": pno_c2, "नाम": r_name2, "पदनाम": r_rank2,
+                    "ड्यूटी विवरण": f"बाह्य ड्यूटी — {round(out_duration_hrs, 1)} घंटे बाद वापसी",
+                    "अवधि (घंटे)": round(out_duration_hrs, 1),
+                    "समाप्ति समय": ret_dt.strftime('%d-%m-%Y %H:%M')
+                })
+                cooldown_until2 = ret_dt + dt_module.timedelta(hours=OPEN_ENDED_REST_DURATION_HOURS)
+                if now_dt >= cooldown_until2:
+                    continue
+                if (pno_c2, r_date2) in overridden:
+                    continue
+                cooldown_map[pno_c2] = {
+                    "cooldown_until": cooldown_until2, "trigger_date": r_date2,
+                    "trigger_details": f"बाह्य ड्यूटी — {round(out_duration_hrs, 1)} घंटे बाद वापसी",
+                    "trigger_hours": round(out_duration_hrs, 1),
+                    "emp_name": r_name2, "rank_name": r_rank2
+                }
+    except Exception:
+        pass
+
+    return cooldown_map, long_duty_report
 
 # =============================================================================
 # चरण 1: पोर्टल पेज कॉन्फ़िगरेशन
@@ -1612,6 +1785,12 @@ else:
             st.session_state.hierarchy_role = None
             st.session_state.hierarchy_scope_name = None
             st.session_state.assigned_thana_from_db = None
+            # ✅ FIX: "आज की तारीख़" वाले date_input widgets की session में जमी हुई
+            # पुरानी वैल्यू भी logout पर पूरी तरह साफ़ कर दें — ताकि उसी टैब में
+            # दोबारा लॉगिन करने पर भी सही "आज" की तारीख़ से शुरुआत हो।
+            for _stale_key in list(st.session_state.keys()):
+                if _stale_key.startswith("th_summary_view_date") or _stale_key.startswith("hq_summary_view_date"):
+                    del st.session_state[_stale_key]
             st.success("सत्र समाप्त कर दिया गया है।")
             time.sleep(0.5)
             st.rerun()
@@ -2402,6 +2581,10 @@ else:
                         )
                         conn.close()
                         hq_just_freed_pnos = set()
+                        # ✅ नई सुविधा: 4+ घंटे लगातार ड्यूटी कर चुके कर्मी — यहाँ भी सख्ती
+                        # से बाहर (8-घंटे आराम-चक्र समाप्त होने तक), busy_pool_list में ही
+                        # दिखेंगे — साथ में साफ़ कारण जुड़ेगा।
+                        hq_rest_cooldown_map, _ = get_long_duty_rest_cooldown_map(hq_auto_thana, hq_auto_date)
  
                         if not df_all_th_emp.empty:
                             df_all_th_emp['PNO_Clean'] = df_all_th_emp['pno_number'].apply(norm_pno)
@@ -2415,6 +2598,13 @@ else:
                                         "PNO": p_key, "नाम": r_emp['emp_name'],
                                         "पदनाम": r_emp['designation'],
                                         "व्यस्तता कारण": busy_dict_map[p_key]
+                                    })
+                                elif p_key in hq_rest_cooldown_map:
+                                    _hrinfo = hq_rest_cooldown_map[p_key]
+                                    busy_pool_list.append({
+                                        "PNO": p_key, "नाम": r_emp['emp_name'],
+                                        "पदनाम": r_emp['designation'],
+                                        "व्यस्तता कारण": f"🛌 आराम-अवधि ({_hrinfo['trigger_hours']} घंटे ड्यूटी के बाद, {_hrinfo['cooldown_until'].strftime('%H:%M')} तक)"
                                     })
                                 else:
                                     free_pool_list.append(r_emp)
@@ -4862,6 +5052,19 @@ else:
                     df_available['pno_clean'] + ")"
                 )
 
+                # ✅ नई सुविधा: 4+ घंटे लगातार ड्यूटी कर चुके कर्मी यहाँ हटाए नहीं जाते
+                # (मैनुअल में विकल्प खुला रहे), पर नाम के आगे ⚠️ चेतावनी टैग लगेगा — ताकि
+                # ऑपरेटर आँख खोलकर फैसला ले सके। इमरजेंसी में "ड्यूटी संशोधन" से
+                # 'आराम रद्द' अनुरोध बनाकर तुरंत हटाया जा सकता है।
+                _rest_cooldown_map_tab1, _ = get_long_duty_rest_cooldown_map(assigned_thana, form_date)
+                if _rest_cooldown_map_tab1:
+                    def _rest_tag_tab1(pno_val):
+                        info = _rest_cooldown_map_tab1.get(pno_val)
+                        if not info:
+                            return ""
+                        return f" ⚠️ आराम अवधि ({info['cooldown_until'].strftime('%H:%M')} तक)"
+                    df_available['label_ui'] = df_available['label_ui'] + df_available['pno_clean'].apply(_rest_tag_tab1)
+
                 # ✅ FIX: t_pno lookup के लिए जरूरी maps — इनके बिना आगे 'ui_to_pno_map' NameError देता है
                 ui_to_pno_map = dict(zip(df_th_employees['label_ui'], df_th_employees['pno_clean']))
                 ui_to_pno_map_avail = dict(zip(df_available['label_ui'], df_available['pno_clean']))
@@ -5560,12 +5763,19 @@ else:
                             'leave_from': lf_lt[0],
                             'leave_to': lf_lt[1]
                         }
+
+                    # ✅ नई सुविधा: 4+ घंटे लगातार ड्यूटी कर चुके कर्मी — ऑटो-ड्यूटी इंजन
+                    # में सख्ती से बाहर रखे जाएंगे (8-घंटे आराम-चक्र समाप्त होने तक)।
+                    l_rest_cooldown_map, l_long_duty_report = get_long_duty_rest_cooldown_map(
+                        assigned_thana, local_auto_date
+                    )
  
                     if not df_l_all.empty:
                         df_l_all['PNO_Clean'] = df_l_all['pno_number'].apply(norm_pno)
                         l_free_pool = []
                         l_reserved_pool = []
                         l_leave_pool = []
+                        l_resting_pool = []
  
                         for _, r_loc in df_l_all.iterrows():
                             p_k = r_loc['PNO_Clean']
@@ -5590,13 +5800,26 @@ else:
                                         "पदनाम": r_loc['designation'],
                                         "ड्यूटी स्थिति": duty_str
                                     })
+                            elif p_k in l_rest_cooldown_map:
+                                _rinfo = l_rest_cooldown_map[p_k]
+                                l_resting_pool.append({
+                                    "PNO": p_k, "नाम": r_loc['emp_name'],
+                                    "पदनाम": r_loc['designation'],
+                                    "पिछली ड्यूटी अवधि": f"{_rinfo['trigger_hours']} घंटे",
+                                    "आराम समाप्ति": _rinfo['cooldown_until'].strftime('%d-%m-%Y %H:%M')
+                                })
                             else:
                                 l_free_pool.append(r_loc)
  
                         st.markdown(
                             f"📊 **नफरी:** कुल: **{len(df_l_all)}** | ड्यूटी पर: **{len(l_reserved_pool)}** | "
-                            f"अवकाश पर: **{len(l_leave_pool)}** | उपलब्ध: **{len(l_free_pool)}**"
+                            f"अवकाश पर: **{len(l_leave_pool)}** | 🛌 आराम पर: **{len(l_resting_pool)}** | "
+                            f"उपलब्ध: **{len(l_free_pool)}**"
                         )
+
+                        if l_resting_pool:
+                            st.markdown("<p style='color:#6A1B9A; font-weight:bold;'>🛌 आराम-अवधि में कर्मी (इमरजेंसी हेतु 'ड्यूटी संशोधन' में जाएं):</p>", unsafe_allow_html=True)
+                            st.dataframe(pd.DataFrame(l_resting_pool).reset_index(drop=True), use_container_width=True)
  
                         if l_leave_pool:
                             st.markdown("<p style='color:#cc6600; font-weight:bold;'>🏖️ अवकाश पर कर्मी:</p>", unsafe_allow_html=True)
@@ -7032,11 +7255,72 @@ else:
                 with dm_c2:
                     dm_duty_source = st.selectbox(
                         "ड्यूटी स्रोत चुनें",
-                        ["-- चयन करें --", "✋ मैनुअल ड्यूटी", "🤖 ऑटो ड्यूटी", "⭐ विशेष ड्यूटी", "🏖️ अवकाश"],
+                        ["-- चयन करें --", "✋ मैनुअल ड्यूटी", "🤖 ऑटो ड्यूटी", "⭐ विशेष ड्यूटी", "🏖️ अवकाश", "🛌 आराम रद्द (इमरजेंसी)"],
                         key="dm_duty_source_v1"
                     )
 
-                if dm_duty_source != "-- चयन करें --":
+                # ✅ नई सुविधा: "आराम रद्द (इमरजेंसी)" — 4+ घंटे ड्यूटी के बाद 8-घंटे आराम-
+                # चक्र में पड़े कर्मियों की सूची, चुनकर कारण सहित अनुरोध बनाएं — स्वीकृत
+                # होते ही (⏳ लंबित अनुरोध टैब से) वे तुरंत उपलब्ध सूची में आ जाएंगे।
+                if dm_duty_source == "🛌 आराम रद्द (इमरजेंसी)":
+                    _dm_rest_map, _ = get_long_duty_rest_cooldown_map(assigned_thana, dm_target_date)
+                    if not _dm_rest_map:
+                        st.info(f"ℹ️ दिनांक {dm_target_date.strftime('%d-%m-%Y')} को इस थाने में कोई कर्मी आराम-अवधि में नहीं है।")
+                    else:
+                        st.markdown(f"##### 🛌 आराम-अवधि में कर्मी — दिनांक {dm_target_date.strftime('%d-%m-%Y')} (कुल: {len(_dm_rest_map)})")
+                        st.caption("नीचे उन कर्मियों को चेक करें जिनका आराम इमरजेंसी में रद्द करना है।")
+                        _dm_rest_selected = []
+                        for _pno_r, _info_r in _dm_rest_map.items():
+                            _chk_label_r = (
+                                f"{_info_r['emp_name']} | {_info_r['rank_name']} | PNO: {_pno_r} | "
+                                f"पिछली ड्यूटी: {_info_r['trigger_hours']} घंटे | आराम समाप्ति: {_info_r['cooldown_until'].strftime('%d-%m-%Y %H:%M')}"
+                            )
+                            if st.checkbox(_chk_label_r, key=f"dm_rest_chk_{_pno_r}"):
+                                _dm_rest_selected.append((_pno_r, _info_r))
+
+                        _dm_rest_reason = st.text_area(
+                            "📝 कारण दर्ज करें (अधिकतम 50 शब्द)", key="dm_rest_reason_v1",
+                            placeholder="कारण संक्षेप में लिखें...", height=100
+                        ).strip()
+
+                        if st.button("📤 आराम-रद्द अनुरोध सबमिट करें", use_container_width=True, key="dm_rest_submit_btn_v1"):
+                            _dm_rest_word_count = len(_dm_rest_reason.split()) if _dm_rest_reason else 0
+                            if not _dm_rest_selected:
+                                st.error("❌ कृपया कम से कम एक कर्मी चेक करें।")
+                            elif not _dm_rest_reason:
+                                st.error("❌ कृपया कारण दर्ज करें।")
+                            elif _dm_rest_word_count > 50:
+                                st.error(f"❌ कारण अधिकतम 50 शब्दों में लिखें। (वर्तमान: {_dm_rest_word_count} शब्द)")
+                            else:
+                                conn_rest_sub = get_db_connection()
+                                if conn_rest_sub is not None:
+                                    try:
+                                        cursor_rest_sub = conn_rest_sub.cursor()
+                                        cursor_rest_sub.execute("SET NAMES utf8mb4;")
+                                        _rest_ins_count = 0
+                                        for _pno_r, _info_r in _dm_rest_selected:
+                                            cursor_rest_sub.execute("""
+                                                INSERT INTO duty_modification_requests
+                                                (request_type, duty_source, duty_date, pno_number, emp_name, rank_name, thana,
+                                                 old_duty_details, new_duty_details, replacement_pno, replacement_name, reason, status)
+                                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'लंबित')
+                                            """, [
+                                                "आराम रद्द", "rest", _info_r['trigger_date'], _pno_r,
+                                                _info_r['emp_name'], _info_r['rank_name'], assigned_thana,
+                                                _info_r['trigger_details'], None, None, None, _dm_rest_reason
+                                            ])
+                                            _rest_ins_count += 1
+                                        conn_rest_sub.commit()
+                                        cursor_rest_sub.close()
+                                        conn_rest_sub.close()
+                                        st.success(f"✅ {_rest_ins_count} कर्मी हेतु आराम-रद्द अनुरोध सबमिट हो गया। '⏳ लंबित अनुरोध' टैब से स्वीकृत करें।")
+                                        time.sleep(1.2)
+                                        st.rerun()
+                                    except Exception as e_rest_sub:
+                                        st.error(f"अनुरोध सबमिट त्रुटि: {e_rest_sub}")
+                                        if conn_rest_sub.is_connected(): conn_rest_sub.close()
+
+                elif dm_duty_source != "-- चयन करें --":
                     conn_dm = get_db_connection()
                     if conn_dm is not None:
                         try:
@@ -7347,6 +7631,7 @@ else:
                                     "✋ मैनुअल ड्यूटी" if req['duty_source'] == 'manual'
                                     else "🤖 ऑटो ड्यूटी" if req['duty_source'] == 'auto'
                                     else "⭐ विशेष ड्यूटी" if req['duty_source'] == 'special'
+                                    else "🛌 आराम रद्द (इमरजेंसी)" if req['duty_source'] == 'rest'
                                     else "🏖️ अवकाश"
                                 )
                                 exp_title = (
@@ -7520,8 +7805,18 @@ else:
         elif thana_selected_nav == "tab7":
             st.markdown(f"### 📊 {assigned_thana} - आज की लाइव ड्यूटी स्थिति")
 
-            # ✅ नई सुविधा: दिनांक चुनने का विकल्प — बैक-डेट भी देख सकते हैं
-            th_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="th_summary_view_date")
+            # ✅ असली FIX (देरी वाली शिकायत की जड़): Streamlit में st.date_input() को दिया
+            # गया डिफ़ॉल्ट (date.today()) सिर्फ पहली बार widget बनते समय काम करता है —
+            # उसके बाद तारीख़ session में जमी रह जाती है, चाहे असली तारीख़ आगे बढ़ जाए।
+            # इसलिए जो टैब घंटों/दिन तक खुला रहता, वहाँ "आज" का काउंटर पुरानी तारीख़ पर
+            # अटका रह जाता था — जिससे सुबह ड्यूटी खत्म हुए कर्मी busy ही दिखते रहते थे।
+            # अब widget की key में आज की तारीख़ जोड़ी गई है — जैसे ही calendar-day बदलता
+            # है, Streamlit इसे "नया" widget समझकर अपने-आप date.today() पर रीसेट कर देता
+            # है — logout/दोबारा-लॉगिन की ज़रूरत नहीं, चाहे session कितने भी दिन खुला रहे।
+            th_view_date = st.date_input(
+                "📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(),
+                key=f"th_summary_view_date_{date.today().isoformat()}"
+            )
 
             # ✅ नई सुविधा: थाने का चुनी गई तारीख़ का ड्यूटी सारांश — ड्यूटी में लगे कर्मी + शेष बचे कर्मी
             df_th_all = pd.DataFrame()
@@ -7751,6 +8046,10 @@ else:
                             df_th_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns=['__श्रेणी__', 'दिनांक और समय से', 'दिनांक और समय तक'])
                             df_th_special = df_today_all[df_today_all['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
 
+                            # ✅ नई सुविधा: 6+ घंटे ड्यूटी करने वाले कर्मियों की अलग रिपोर्ट —
+                            # चाहे उन पर अभी आराम-चक्र सक्रिय हो या न हो, सिर्फ जानकारी हेतु।
+                            _, th_long_duty_report_tab7 = get_long_duty_rest_cooldown_map(assigned_thana, date.today())
+
                             st.markdown(
                                 f"📊 **कुल आज: {len(df_today_all)}** | ✋ मैनुअल: **{len(df_th_manual)}** | "
                                 f"🤖 ऑटो: **{len(df_th_auto)}** | 🏖️ अवकाश: **{len(df_th_leave)}** | "
@@ -7826,13 +8125,18 @@ else:
                                     if conn_th_remaining_pre.is_connected():
                                         conn_th_remaining_pre.close()
 
-                            th_live_t1, th_live_t2, th_live_t3, th_live_t4, th_live_t5, th_live_t6 = st.tabs([
-                                f"✋ मैनुअल ({len(df_th_manual)})",
-                                f"🤖 ऑटो-ड्यूटी ({len(df_th_auto)})",
-                                f"🏖️ अवकाश ({len(df_th_leave)})",
-                                f"⭐ विशेष ड्यूटी ({len(df_th_special)})",
-                                f"📊 संयुक्त सूची ({len(df_today_all)})",
-                                f"🟢 शेष/उपलब्ध ({len(df_th_remaining_staff)})"
+                            # ✅ नई सुविधा: टैब-लेबल बोल्ड (**...**) किए गए ताकि ज़्यादा
+                            # अट्रैक्टिव व साफ़-सुथरे दिखें — Streamlit के tabs markdown
+                            # bold सपोर्ट करते हैं (जैसे इसी फ़ाइल में "मैनुअल ड्यूटी"/
+                            # "अवकाश फीडिंग" टैब में पहले से इस्तेमाल हो रहा है)।
+                            th_live_t1, th_live_t2, th_live_t3, th_live_t4, th_live_t5, th_live_t6, th_live_t7 = st.tabs([
+                                f"✋ **मैनुअल ({len(df_th_manual)})**",
+                                f"🤖 **ऑटो-ड्यूटी ({len(df_th_auto)})**",
+                                f"🏖️ **अवकाश ({len(df_th_leave)})**",
+                                f"⭐ **विशेष ड्यूटी ({len(df_th_special)})**",
+                                f"📊 **संयुक्त सूची ({len(df_today_all)})**",
+                                f"🟢 **शेष/उपलब्ध ({len(df_th_remaining_staff)})**",
+                                f"🕒 **6+ घंटे ड्यूटी ({len(th_long_duty_report_tab7)})**"
                             ])
 
                             with th_live_t1:
@@ -7890,6 +8194,17 @@ else:
                                     st.dataframe(df_th_remaining_display, use_container_width=True, hide_index=True)
                                 else:
                                     st.info("ℹ️ इस समय थाने के सभी कर्मियों की ड्यूटी/अवकाश लग चुकी है — कोई कर्मी शेष नहीं है।")
+                            with th_live_t7:
+                                st.markdown(f"### 🕒 आज दिनांक {date.today().strftime('%d-%m-%Y')} को 6+ घंटे की ड्यूटी करने वाले कर्मियों का विवरण")
+                                st.caption("ℹ️ यह सूची सिर्फ जानकारी हेतु है — इनमें से जिनकी ड्यूटी 4+ घंटे रही, वे 8-घंटे के आराम-चक्र में भी होंगे (देखें 'शेष/उपलब्ध' व ऑटो-ड्यूटी पेज)।")
+                                if th_long_duty_report_tab7:
+                                    df_long_duty_show = pd.DataFrame(th_long_duty_report_tab7).sort_values(
+                                        by='अवधि (घंटे)', ascending=False, kind='stable'
+                                    ).reset_index(drop=True)
+                                    df_long_duty_show.insert(0, 'क्रम सं.', range(1, len(df_long_duty_show) + 1))
+                                    st.dataframe(df_long_duty_show, use_container_width=True, hide_index=True)
+                                else:
+                                    st.info("ℹ️ आज किसी भी कर्मी की 6 घंटे या उससे अधिक ड्यूटी नहीं लगी है।")
             except Exception as e_top:
                 st.warning(f"⚠️ ड्यूटी स्थिति लोड में त्रुटि: {e_top}")
                 # =====================================================================
