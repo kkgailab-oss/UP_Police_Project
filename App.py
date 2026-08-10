@@ -817,10 +817,15 @@ def get_long_duty_rest_cooldown_map(thana_name, target_date, conn=None):
             [thana_name]
         )
         custom_pts = set([r[0] for r in cursor.fetchall()])
+        # ✅ FIX: पहले सिर्फ "आज" की duty_date खोजी जाती थी — जिससे overnight ड्यूटी
+        # (जैसे कल रात 8 से आज सुबह 8) पूरी तरह छूट जाती थी, क्योंकि DB में उसका
+        # duty_date कॉलम "कल" की तारीख़ पर सेव रहता है (असली समाप्ति भले आज हो)।
+        # अब "आज + कल" दोनों की जाँच होगी — बाकी पूरे पोर्टल की तरह ही।
+        yesterday_target = target_date - dt_module.timedelta(days=1)
         cursor.execute("""
             SELECT pno_number, emp_name, rank_name, duty_details, duty_date
-            FROM duty_allocations WHERE thana = %s AND duty_date = %s
-        """, [thana_name, target_date])
+            FROM duty_allocations WHERE thana = %s AND duty_date IN (%s, %s)
+        """, [thana_name, target_date, yesterday_target])
         rows = cursor.fetchall()
         cursor.execute("""
             SELECT pno_number, duty_date FROM duty_modification_requests
@@ -858,6 +863,13 @@ def get_long_duty_rest_cooldown_map(thana_name, target_date, conn=None):
             continue
         duration_hrs = (end_dt - start_dt).total_seconds() / 3600
         if duration_hrs <= 0 or now_dt < end_dt:
+            continue
+        # ✅ FIX 2 (और मज़बूत तरीका): पहले "duty_date == कल" वाली शर्त जोड़ी थी, पर
+        # असली सवाल सिर्फ यह है — "क्या इस ड्यूटी का असली अंत ठीक आज ही है?" — इसे
+        # सीधे end_dt.date() से पूछना ज़्यादा भरोसेमंद है, चाहे DB का duty_date कॉलम
+        # कुछ भी हो (आज हो या कल)। इससे "कल तक सीमित सामान्य ड्यूटी" अपने-आप बाहर
+        # रहेगी, और genuine overnight ड्यूटी (जिसका अंत सच में आज है) सही से शामिल रहेगी।
+        if end_dt.date() != target_date:
             continue
         pno_c = norm_pno(r_pno)
 
@@ -918,6 +930,14 @@ def get_long_duty_rest_cooldown_map(thana_name, target_date, conn=None):
                     continue
                 out_duration_hrs = (ret_dt - dep_dt).total_seconds() / 3600
                 if out_duration_hrs <= OPEN_ENDED_REST_TRIGGER_HOURS:
+                    continue
+                # ✅ FIX 2 (असली सुधार): पिछली बार गलती से "प्रस्थान की तारीख़"
+                # (r_date2) को "कल" से compare किया था — जो ग़लत था, क्योंकि बाह्य-
+                # ड्यूटी में प्रस्थान हफ़्तों/महीनों पहले भी हो सकता है, इसलिए वह शर्त
+                # लगभग कभी सही ही नहीं बैठती थी और फिक्स बेअसर रहता था। असल में मायने
+                # सिर्फ यह रखता है — "वापसी ठीक आज ही हुई या नहीं" — प्रस्थान कब हुआ,
+                # इससे कोई फ़र्क़ नहीं पड़ता। अब सीधे वापसी-तारीख़ (ret_dt) से जाँचा जाएगा।
+                if ret_dt.date() != target_date:
                     continue
                 pno_c2 = norm_pno(r_pno2)
                 long_duty_report.append({
