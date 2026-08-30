@@ -463,6 +463,302 @@ def render_hierarchy_live_summary(scope_label, thana_list, widget_key_prefix):
         st.error(f"डेटाबेस त्रुटि: {str(e_h2)}")
         if conn_h2.is_connected():
             conn_h2.close()
+            # ✅ नई सुविधा: जनपद HQ/परिक्षेत्र/जोन स्तर के लिए — थाना स्तर के "आज की ड्यूटी
+# स्थिति (लाइव)" टैब जैसा ही विस्तृत, सब-टैब वाला ड्यूटी ट्रैकर (मैनुअल/विशेष,
+# ऑटो-ड्यूटी, अवकाश, बाह्य ड्यूटी वापसी-लंबित, संयुक्त सूची, शेष/उपलब्ध) — बस
+# यहाँ कई थानों (thana_list) पर एक साथ, वैकल्पिक थाना-फ़िल्टर सहित।
+def render_hierarchy_full_live_status(scope_label, thana_list, key_prefix):
+    if not thana_list:
+        st.info(f"ℹ️ {scope_label} में अभी कोई थाना नहीं मिला।")
+        return
+
+    filter_thana = st.selectbox(
+        "🏢 थाना फ़िल्टर (वैकल्पिक — डिफ़ॉल्ट: समस्त थाने)",
+        ["समस्त थाने"] + sorted(thana_list),
+        key=f"{key_prefix}_thana_filter"
+    )
+    active_thana_list = thana_list if filter_thana == "समस्त थाने" else [filter_thana]
+    active_scope_label = scope_label if filter_thana == "समस्त थाने" else filter_thana
+
+    view_date = st.date_input(
+        "📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(),
+        key=f"{key_prefix}_view_date_{date.today().isoformat()}"
+    )
+
+    # ---- सारांश टेबल ----
+    df_all = pd.DataFrame()
+    df_rem_available = pd.DataFrame()
+    df_remaining_summary = pd.DataFrame([{'क्र0सं0': 1, 'कुल शेष कर्मी': 0}])
+    try:
+        conn_summary = get_db_connection()
+        if conn_summary is not None:
+            cursor_summary = conn_summary.cursor()
+            cursor_summary.execute("SET NAMES utf8mb4;")
+            fmt_pts = ','.join(['%s'] * len(active_thana_list))
+            cursor_summary.execute(
+                f"SELECT LOWER(TRIM(point_name)) FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) IN ({fmt_pts})",
+                active_thana_list
+            )
+            custom_pts = set([r[0] for r in cursor_summary.fetchall()])
+
+            fmt_emp = ','.join(['%s'] * len(active_thana_list))
+            cursor_summary.execute(
+                f"SELECT pno_number, emp_name, designation, Thana FROM employees WHERE Thana IN ({fmt_emp})",
+                active_thana_list
+            )
+            df_rem_emp = pd.DataFrame(
+                cursor_summary.fetchall(), columns=['pno_number', 'emp_name', 'designation', 'Thana']
+            )
+            df_rem_emp['pno_clean'] = df_rem_emp['pno_number'].apply(norm_pno)
+
+            busy_pnos_rem, busy_details_rem, _ = get_busy_employee_map(active_thana_list, view_date, conn=conn_summary)
+            conn_summary.close()
+
+            df_all = df_rem_emp[df_rem_emp['pno_clean'].isin(busy_pnos_rem)].copy()
+            df_all['duty_details'] = df_all['pno_clean'].map(busy_details_rem)
+            df_all = df_all.rename(columns={'designation': 'rank_name'})[
+                ['emp_name', 'pno_number', 'rank_name', 'duty_details', 'Thana']
+            ]
+
+            df_rem_available = df_rem_emp[~df_rem_emp['pno_clean'].isin(busy_pnos_rem)]
+            if not df_rem_available.empty:
+                rem_row = {'क्र0सं0': 1}
+                rem_row.update(df_rem_available['designation'].value_counts().to_dict())
+                rem_row['कुल शेष कर्मी'] = df_rem_available.shape[0]
+                df_remaining_summary = pd.DataFrame([rem_row])
+
+            render_unified_duty_summary_table(
+                header_title=f"📊 {active_scope_label} — ड्यूटी सारांश दिनांक {view_date.strftime('%d-%m-%Y')}",
+                df_busy=df_all, rank_col_busy='rank_name',
+                df_all_emp=df_rem_emp, rank_col_emp='designation',
+                df_available_emp=df_rem_available, rank_col_avail='designation'
+            )
+            render_thana_submission_status(active_thana_list, view_date)
+    except Exception:
+        pass
+
+    st.markdown("---")
+
+    # ---- विस्तृत सब-टैब वाला लाइव ट्रैकर (आज की स्थिति) ----
+    try:
+        conn_top = get_db_connection()
+        if conn_top is not None:
+            thana_custom_pts = set()
+            try:
+                cursor_top = conn_top.cursor()
+                cursor_top.execute("SET NAMES utf8mb4;")
+                fmt_pts2 = ','.join(['%s'] * len(active_thana_list))
+                cursor_top.execute(
+                    f"SELECT LOWER(TRIM(point_name)) FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) IN ({fmt_pts2})",
+                    active_thana_list
+                )
+                thana_custom_pts = set([r[0] for r in cursor_top.fetchall()])
+                cursor_top.close()
+            except Exception:
+                pass
+
+            fmt_today = ','.join(['%s'] * len(active_thana_list))
+            q_today_all = f"""
+                SELECT MIN(duty_date) AS '__duty_date__', pno_number AS 'PNO_temp',
+                       emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम', thana AS 'थाना',
+                       duty_details AS 'ड्यूटी विवरण',
+                       leave_from AS 'अवकाश से', leave_to AS 'अवकाश तक'
+                FROM duty_allocations
+                WHERE thana IN ({fmt_today})
+                AND (
+                    duty_date IN (%s, %s)
+                    OR (
+                        leave_from IS NOT NULL AND leave_to IS NOT NULL
+                        AND leave_from <= %s AND leave_to >= %s
+                    )
+                )
+                GROUP BY pno_number, emp_name, rank_name, thana, duty_details, leave_from, leave_to
+                ORDER BY thana, rank_name, emp_name
+            """
+            yesterday_date_live = date.today() - dt_module.timedelta(days=1)
+            df_today_all = pd.read_sql(
+                q_today_all, conn_top,
+                params=active_thana_list + [date.today(), yesterday_date_live, date.today(), date.today()]
+            )
+            conn_top.close()
+
+            if df_today_all.empty:
+                st.info(f"ℹ️ {active_scope_label} में आज कोई ड्यूटी नहीं लगी है।")
+            else:
+                common_keywords = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+                df_today_all['__श्रेणी__'] = df_today_all['ड्यूटी विवरण'].apply(
+                    lambda x: categorize_duty_detail(x, thana_custom_pts, common_keywords)
+                )
+
+                _today = date.today()
+                df_today_all['__is_active__'] = df_today_all.apply(
+                    lambda r: is_duty_row_currently_active(
+                        r['ड्यूटी विवरण'], r['__duty_date__'], r['अवकाश से'], r['अवकाश तक'], _today
+                    ),
+                    axis=1
+                )
+                df_today_all = df_today_all[df_today_all['__is_active__']].reset_index(drop=True)
+                df_today_all = df_today_all.drop(columns=['__duty_date__', 'PNO_temp', '__is_active__'])
+
+                if df_today_all.empty:
+                    st.info(
+                        f"ℹ️ {active_scope_label} में आज की सभी ड्यूटी का समय पूरा हो चुका है — सभी कर्मी अब "
+                        f"उपलब्ध सूची में हैं। पुराना रिकॉर्ड 'रिपोर्ट' टैब में देखें।"
+                    )
+                else:
+                    def _extract_start_end_h(row):
+                        start_str, end_str = extract_duty_start_end(row['ड्यूटी विवरण'])
+                        if "पारी:" in str(row['ड्यूटी विवरण'] or ""):
+                            return pd.Series(["", ""])
+                        if not start_str and row['__श्रेणी__'] == 'अवकाश':
+                            lf = row['अवकाश से']
+                            lt = row['अवकाश तक']
+                            start_str = lf.strftime('%d-%m-%Y') if lf and str(lf) not in ['None', 'NaT'] else ""
+                            end_str = lt.strftime('%d-%m-%Y') if lt and str(lt) not in ['None', 'NaT'] else ""
+                        return pd.Series([start_str, end_str])
+
+                    df_today_all[['दिनांक और समय से', 'दिनांक और समय तक']] = df_today_all.apply(_extract_start_end_h, axis=1)
+                    df_today_all['ड्यूटी विवरण'] = df_today_all['ड्यूटी विवरण'].apply(strip_duty_datetime_range)
+
+                    df_manual_special = df_today_all[
+                        df_today_all['__श्रेणी__'].isin(['मैनुअल ड्यूटी', 'विशेष ड्यूटी'])
+                    ].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+                    df_auto = df_today_all[df_today_all['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+                    df_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns=['__श्रेणी__', 'दिनांक और समय से', 'दिनांक और समय तक'])
+
+                    df_pending_return = pd.DataFrame()
+                    conn_pending_ret = get_db_connection()
+                    if conn_pending_ret is not None:
+                        try:
+                            cursor_pending_ret = conn_pending_ret.cursor()
+                            cursor_pending_ret.execute("SET NAMES utf8mb4;")
+                            fmt_pr = ','.join(['%s'] * len(active_thana_list))
+                            cursor_pending_ret.execute(f"""
+                                SELECT pno_number, emp_name, rank_name, thana, duty_details
+                                FROM duty_allocations
+                                WHERE thana IN ({fmt_pr}) AND duty_details LIKE '%%(वापसी दर्ज होना शेष)%%'
+                                ORDER BY thana, emp_name ASC
+                            """, active_thana_list)
+                            _pending_ret_rows = cursor_pending_ret.fetchall()
+                            cursor_pending_ret.close()
+                            conn_pending_ret.close()
+                            import re as _re_pending_ret_h
+                            _pending_ret_list = []
+                            for _pr_pno, _pr_name, _pr_rank, _pr_thana, _pr_details in _pending_ret_rows:
+                                _dep_m = _re_pending_ret_h.search(
+                                    r'प्रस्थान:\s*(\d{2}\.\d{2}\.\d{4}\s+\d{1,2}:\d{2})', _pr_details or ""
+                                )
+                                _dep_txt = _dep_m.group(1) if _dep_m else "—"
+                                _pending_ret_list.append({
+                                    "कर्मी का नाम": _pr_name, "पदनाम": _pr_rank, "थाना": _pr_thana,
+                                    "PNO": norm_pno(_pr_pno),
+                                    "ड्यूटी विवरण": strip_duty_datetime_range(_pr_details or ""),
+                                    "प्रस्थान समय": _dep_txt
+                                })
+                            df_pending_return = pd.DataFrame(_pending_ret_list)
+                        except Exception:
+                            if conn_pending_ret.is_connected():
+                                conn_pending_ret.close()
+
+                    st.markdown(
+                        f"📊 **कुल आज: {len(df_today_all)}** | ✋⭐ मैनुअल/विशेष: **{len(df_manual_special)}** | "
+                        f"🤖 ऑटो: **{len(df_auto)}** | 🏖️ अवकाश: **{len(df_leave)}** | "
+                        f"🧭 बाह्य (वापसी लंबित): **{len(df_pending_return)}**"
+                    )
+                    st.markdown("---")
+
+                    df_remaining_staff = pd.DataFrame()
+                    conn_remaining_pre = get_db_connection()
+                    if conn_remaining_pre is not None:
+                        try:
+                            cursor_remaining_pre = conn_remaining_pre.cursor()
+                            cursor_remaining_pre.execute("SET NAMES utf8mb4;")
+                            fmt_rem = ','.join(['%s'] * len(active_thana_list))
+                            q_remaining_emp = f"SELECT pno_number, emp_name, designation, Thana, mobile_number FROM employees WHERE Thana IN ({fmt_rem}) ORDER BY Thana, designation, emp_name ASC"
+                            df_remaining_all_emp = pd.read_sql(q_remaining_emp, conn_remaining_pre, params=active_thana_list)
+                            df_remaining_all_emp['pno_clean'] = df_remaining_all_emp['pno_number'].apply(norm_pno)
+
+                            remaining_busy_pnos, _, _ = get_busy_employee_map(
+                                active_thana_list, date.today(), conn=conn_remaining_pre
+                            )
+                            conn_remaining_pre.close()
+
+                            df_remaining_staff = df_remaining_all_emp[
+                                ~df_remaining_all_emp['pno_clean'].isin(remaining_busy_pnos)
+                            ].copy()
+                        except Exception:
+                            if conn_remaining_pre.is_connected():
+                                conn_remaining_pre.close()
+
+                    live_t1, live_t2, live_t3, live_t4, live_t5, live_t6 = st.tabs([
+                        f"✋⭐ **मैनुअल / विशेष ड्यूटी ({len(df_manual_special)})**",
+                        f"🤖 **ऑटो-ड्यूटी ({len(df_auto)})**",
+                        f"🏖️ **अवकाश ({len(df_leave)})**",
+                        f"⭐ **बाह्य ड्यूटी (वापसी लंबित) ({len(df_pending_return)})**",
+                        f"📊 **संयुक्त सूची ({len(df_today_all)})**",
+                        f"🟢 **शेष/उपलब्ध ({len(df_remaining_staff)})**"
+                    ])
+
+                    with live_t1:
+                        if not df_manual_special.empty:
+                            df_m2 = df_manual_special.sort_values(by=['थाना', 'ड्यूटी विवरण'], kind='stable').reset_index(drop=True)
+                            df_m2.insert(0, 'क्रम सं.', range(1, len(df_m2) + 1))
+                            st.dataframe(df_m2, use_container_width=True, hide_index=True)
+                        else:
+                            st.info("✋⭐ आज कोई मैनुअल/विशेष ड्यूटी नहीं लगी है।")
+
+                    with live_t2:
+                        if not df_auto.empty:
+                            df_a2 = df_auto.sort_values(by=['थाना', 'ड्यूटी विवरण'], kind='stable').reset_index(drop=True)
+                            df_a2.insert(0, 'क्रम सं.', range(1, len(df_a2) + 1))
+                            st.dataframe(df_a2, use_container_width=True, hide_index=True)
+                        else:
+                            st.info("🤖 आज कोई ऑटो-ड्यूटी नहीं लगी है।")
+
+                    with live_t3:
+                        if not df_leave.empty:
+                            df_l2 = df_leave.sort_values(by=['थाना', 'कर्मी का नाम'], kind='stable').reset_index(drop=True)
+                            df_l2.insert(0, 'क्रम सं.', range(1, len(df_l2) + 1))
+                            st.dataframe(df_l2, use_container_width=True, hide_index=True)
+                        else:
+                            st.info("🏖️ आज कोई कर्मी अवकाश पर नहीं है।")
+
+                    with live_t4:
+                        st.caption("ℹ️ यह सूची उन कर्मियों की है जिनकी विवेचना/खेलकूद/सम्बद्धता/अन्य जगह/मुल्जिम ड्यूटी लगाते समय वापसी निश्चित नहीं बताई गई थी।")
+                        if not df_pending_return.empty:
+                            df_pr2 = df_pending_return.sort_values(by=['थाना', 'कर्मी का नाम'], kind='stable').reset_index(drop=True)
+                            df_pr2.insert(0, 'क्रम सं.', range(1, len(df_pr2) + 1))
+                            st.dataframe(df_pr2, use_container_width=True, hide_index=True)
+                        else:
+                            st.info("✅ फ़िलहाल कोई कर्मी 'वापसी दर्ज होना शेष' स्थिति में नहीं है।")
+
+                    with live_t5:
+                        df_combined = df_today_all.rename(columns={'__श्रेणी__': 'श्रेणी'}).drop(columns=['अवकाश से', 'अवकाश तक'])
+                        cols_order = ['श्रेणी'] + [c for c in df_combined.columns if c != 'श्रेणी']
+                        df_combined = df_combined[cols_order].sort_values(
+                            by=['थाना', 'श्रेणी', 'ड्यूटी विवरण'], kind='stable'
+                        ).reset_index(drop=True)
+                        df_combined.insert(0, 'क्रम सं.', range(1, len(df_combined) + 1))
+                        st.markdown(f"📊 **संयुक्त (सभी श्रेणी) सूची — {active_scope_label}, आज तक**")
+                        st.dataframe(df_combined, use_container_width=True, hide_index=True)
+
+                    with live_t6:
+                        st.markdown(f"### 🟢 शेष / उपलब्ध कर्मी सूची — {active_scope_label} (कुल: {len(df_remaining_staff)})")
+                        if not df_remaining_staff.empty:
+                            df_remaining_display = pd.DataFrame({
+                                "नाम": df_remaining_staff['emp_name'],
+                                "पदनाम": df_remaining_staff['designation'],
+                                "थाना": df_remaining_staff['Thana'],
+                                "PNO": df_remaining_staff['pno_clean'],
+                                "मोबाइल नंबर": df_remaining_staff['mobile_number'].fillna("N/A")
+                            }).sort_values(by=['थाना', 'पदनाम', 'नाम'], kind='stable').reset_index(drop=True)
+                            df_remaining_display.insert(0, 'क्रम सं.', range(1, len(df_remaining_display) + 1))
+                            st.success(f"✅ इस समय {len(df_remaining_staff)} कर्मी किसी भी ड्यूटी/अवकाश में नहीं हैं — उपलब्ध हैं।")
+                            st.dataframe(df_remaining_display, use_container_width=True, hide_index=True)
+                        else:
+                            st.info("ℹ️ इस समय सभी कर्मियों की ड्यूटी/अवकाश लग चुकी है — कोई कर्मी शेष नहीं है।")
+    except Exception as e_top:
+        st.warning(f"⚠️ ड्यूटी स्थिति लोड में त्रुटि: {e_top}")
 
 # ✅ FIX: यह फंक्शन पहले गलती से norm_pno के अंदर (अप्रयुक्त/टूटा हुआ) था — अब सही जगह पर,
 # ☰ एक्सपैंड/कोलैप्स बटन सहित। यही फंक्शन HQ व थाना दोनों के टैब मेनू बनाएगा।
@@ -1842,7 +2138,7 @@ else:
                                         if conn_del_duty.is_connected():
                                             conn_del_duty.close()
             st.markdown("---")
-            if st.button("🔍 लाइव डेटाबेस सिंक एवं रीफ्रेश करें", type="primary", use_container_width=True):
+            if st.button("🔍 **लाइव ड्यूटी चेक करें**", type="primary", use_container_width=True):
                 conn = get_db_connection()
                 if conn is not None:
                     try:
@@ -2889,188 +3185,14 @@ else:
                             st.error(f"इतिहास खोज त्रुटि: {e_hist}")
                             if conn_hist.is_connected(): conn_hist.close()
 
+        # =========================================================================
+    # ✅ नई सुविधा: जनपद HQ / परिक्षेत्र / जोन — तीनों अब एक ही टैब-आधारित
+    # व्यू-ओनली डैशबोर्ड (4 टैब: लाइव ट्रैकर, कर्मी खोज, रिपोर्ट, साप्ताहिक अवकाश)।
+    # दायरा (scope) role के अनुसार अपने-आप सीमित होता है — जनपद: सिर्फ अपने
+    # थाने, परिक्षेत्र: अपने जनपदों के थाने (+ वैकल्पिक जनपद-फ़िल्टर), जोन: पूरे
+    # जोन के थाने (+ वैकल्पिक परिक्षेत्र/जनपद-फ़िल्टर)।
     # =========================================================================
-    # ✅ नई सुविधा: जोन (zone_hq) — रेंज → जनपद → थाना चरणबद्ध व्यू-ओनली डैशबोर्ड
-    # =========================================================================
-    elif st.session_state.get("hierarchy_role") == "zone_hq":
-        h_zone_name = st.session_state.hierarchy_scope_name
-        st.markdown(
-            f"<h2 style='color:#002147; margin-top:0;'>🌐 जोन कार्यालय (व्यू-ओनली) — {h_zone_name}</h2>",
-            unsafe_allow_html=True
-        )
-        st.info("ℹ️ यह सिर्फ देखने (व्यू-ओनली) के लिए है — यहाँ से कोई ड्यूटी लगाई/बदली/डिलीट नहीं की जा सकती।")
-    # st.info("ℹ️ यह सिर्फ देखने (व्यू-ओनली) के लिए है — यहाँ से कोई ड्यूटी लगाई/बदली/डिलीट नहीं की जा सकती।")
-
-        # ✅ नई सुविधा: कर्मी मास्टर खोज — पूरे डेटाबेस (समस्त जनपद/थाने) में PNO/नाम से खोज
-        st.markdown("""
-            <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
-                        padding:10px 16px; border-radius:8px; font-weight:bold; font-size:17px;
-                        text-align:center; margin-top:10px; margin-bottom:8px;">
-                🔍 कर्मी मास्टर खोज (समस्त जनपद)
-            </div>
-        """, unsafe_allow_html=True)
-        zmst_c1, zmst_c2 = st.columns(2)
-        with zmst_c1:
-            zmst_search_pno = st.text_input("🔢 PNO से खोजें", "", key="zone_mst_search_pno").strip()
-        with zmst_c2:
-            zmst_search_name = st.text_input("👤 नाम से खोजें", "", key="zone_mst_search_name").strip()
-
-        if st.button("🔍 खोजें", type="primary", use_container_width=True, key="zone_mst_search_btn"):
-            if not zmst_search_pno and not zmst_search_name:
-                st.warning("⚠️ कृपया PNO या नाम में से कम से कम एक भरें।")
-            else:
-                conn_zmst = get_db_connection()
-                if conn_zmst is not None:
-                    try:
-                        q_zmst = """
-                            SELECT e.pno_number AS 'PNO', e.emp_name AS 'नाम', e.designation AS 'पदनाम',
-                                   e.Thana AS 'थाना', d.district_name AS 'जनपद', e.mobile_number AS 'मोबाइल नंबर'
-                            FROM employees e
-                            LEFT JOIN thanas t ON t.thana_name = e.Thana
-                            LEFT JOIN districts d ON t.district_id = d.id
-                            WHERE 1=1
-                        """
-                        zmst_params = []
-                        if zmst_search_pno:
-                            q_zmst += " AND e.pno_number LIKE %s"
-                            zmst_params.append(f"%{zmst_search_pno}%")
-                        if zmst_search_name:
-                            q_zmst += " AND e.emp_name LIKE %s"
-                            zmst_params.append(f"%{zmst_search_name}%")
-                        q_zmst += " ORDER BY d.district_name, e.Thana, e.emp_name"
-
-                        df_zmst = pd.read_sql(q_zmst, conn_zmst, params=zmst_params)
-                        conn_zmst.close()
-
-                        if df_zmst.empty:
-                            st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
-                        else:
-                            df_zmst['मोबाइल नंबर'] = df_zmst['मोबाइल नंबर'].fillna("N/A")
-                            df_zmst.insert(0, 'क्रम सं.', range(1, len(df_zmst) + 1))
-                            st.success(f"✅ कुल {len(df_zmst)} कर्मी मिले।")
-                            st.dataframe(df_zmst, use_container_width=True, hide_index=True)
-                    except Exception as e_zmst:
-                        st.error(f"खोज त्रुटि: {e_zmst}")
-                        if conn_zmst.is_connected():
-                            conn_zmst.close()
-        st.markdown("---")
-
-        zone_ranges_info = get_ranges_for_zone(h_zone_name)
-        # ✅ नई सुविधा: पूरे जोन में PNO/नाम से कर्मी खोजें
-        st.markdown("""
-            <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
-                        padding:10px 16px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
-                        text-align:center;">
-                🔍 कर्मी खोज (पूरे जोन में)
-            </div>
-        """, unsafe_allow_html=True)
-        zone_search_col1, zone_search_col2 = st.columns(2)
-        with zone_search_col1:
-            zone_staff_search_pno = st.text_input("🔍 PNO से खोजें", "", key="zone_staff_search_pno_v1").strip()
-        with zone_search_col2:
-            zone_staff_search_name = st.text_input("🔍 नाम से खोजें", "", key="zone_staff_search_name_v1").strip()
-
-        if zone_staff_search_pno or zone_staff_search_name:
-            zone_all_thanas_for_search = get_thanas_for_zone_hq(h_zone_name)
-            if not zone_all_thanas_for_search:
-                st.info("ℹ️ इस जोन में अभी कोई थाना नहीं मिला।")
-            else:
-                conn_zone_search = get_db_connection()
-                if conn_zone_search is not None:
-                    try:
-                        fmt_zone_search = ','.join(['%s'] * len(zone_all_thanas_for_search))
-                        q_zone_search = f"""
-                            SELECT pno_number AS 'PNO', emp_name AS 'नाम', designation AS 'पदनाम',
-                                   Thana AS 'थाना', mobile_number AS 'मोबाइल नंबर'
-                            FROM employees WHERE Thana IN ({fmt_zone_search})
-                        """
-                        zone_search_params = list(zone_all_thanas_for_search)
-                        if zone_staff_search_pno:
-                            q_zone_search += " AND pno_number LIKE %s"
-                            zone_search_params.append(f"%{zone_staff_search_pno}%")
-                        if zone_staff_search_name:
-                            q_zone_search += " AND emp_name LIKE %s"
-                            zone_search_params.append(f"%{zone_staff_search_name}%")
-                        df_zone_search_result = pd.read_sql(q_zone_search, conn_zone_search, params=zone_search_params)
-                        conn_zone_search.close()
-                        if not df_zone_search_result.empty:
-                            st.success(f"✅ कुल {len(df_zone_search_result)} कर्मी मिले।")
-                            st.dataframe(df_zone_search_result.reset_index(drop=True), use_container_width=True, hide_index=True)
-                        else:
-                            st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
-                    except Exception as e_zone_search:
-                        st.error(f"कर्मी खोज त्रुटि: {e_zone_search}")
-                        if conn_zone_search.is_connected():
-                            conn_zone_search.close()
-
-        st.markdown("<br>", unsafe_allow_html=True)
-        zone_ranges_info = get_ranges_for_zone(h_zone_name)
-        if not zone_ranges_info:
-            st.warning("⚠️ इस जोन में अभी कोई परिक्षेत्र (रेंज) नहीं जोड़ी गई है।")
-        else:
-            zone_range_options = ["सभी रेंज"] + [r["range_name"] for r in zone_ranges_info]
-            zone_selected_range = st.selectbox(
-                "🧭 कृपया रेंज चुनें (डिफ़ॉल्ट: सभी रेंज)", zone_range_options, key="zone_hq_range_select"
-            )
-
-            # ---- केस 1: "सभी रेंज" — लॉगिन के बाद डिफ़ॉल्ट रूप से सभी रेंज का डाटा ----
-            if zone_selected_range == "सभी रेंज":
-                for r_info in zone_ranges_info:
-                    r_name = r_info["range_name"]
-                    st.markdown(f"""
-                        <div style="background:#002147; color:#FFD700; padding:8px 14px;
-                                    border-radius:8px; font-weight:bold; margin-top:16px;">
-                            🧭 परिक्षेत्र: {r_name}
-                        </div>
-                    """, unsafe_allow_html=True)
-                    if not is_range_functional(r_name):
-                        st.warning(f"⚠️ '{r_name}' परिक्षेत्र का डेटा-स्ट्रक्चर अभी तैयार नहीं है — फ़िलहाल यह सुविधा लागू नहीं है।")
-                        continue
-                    zone_range_thanas = get_thanas_for_range_hq(r_name)
-                    render_hierarchy_live_summary(
-                        scope_label=f"रेंज: {r_name}", thana_list=zone_range_thanas,
-                        widget_key_prefix=f"zone_all_{r_name}"
-                    )
-
-            # ---- केस 2: कोई एक रेंज चुनी गई ----
-            else:
-                if not is_range_functional(zone_selected_range):
-                    st.error(
-                        f"⚠️ '{zone_selected_range}' परिक्षेत्र हेतु अभी डेटा-स्ट्रक्चर तैयार नहीं किया गया है — "
-                        f"यह सुविधा अभी लागू नहीं है।"
-                    )
-                else:
-                    zone_range_districts = get_districts_for_range(zone_selected_range)
-                    district_options_zone = ["सभी जनपद"] + zone_range_districts
-                    zone_selected_district = st.selectbox(
-                        "🗺️ कृपया जनपद चुनें (डिफ़ॉल्ट: सभी जनपद)", district_options_zone,
-                        key="zone_hq_district_select"
-                    )
-
-                    if zone_selected_district == "सभी जनपद":
-                        zone_scope_thanas = get_thanas_for_range_hq(zone_selected_range)
-                        render_hierarchy_live_summary(
-                            scope_label=f"{zone_selected_range} (सभी जनपद)", thana_list=zone_scope_thanas,
-                            widget_key_prefix="zone_range_all_dist"
-                        )
-                    else:
-                        zone_district_thanas = get_thanas_for_district_hq(zone_selected_district)
-                        thana_options_zone = ["सभी थाने"] + zone_district_thanas
-                        zone_selected_thana = st.selectbox(
-                            "🏢 थाना फ़िल्टर (वैकल्पिक)", thana_options_zone, key="zone_hq_thana_select"
-                        )
-                        target_thanas_zone = (
-                            zone_district_thanas if zone_selected_thana == "सभी थाने" else [zone_selected_thana]
-                        )
-                        render_hierarchy_live_summary(
-                            scope_label=zone_selected_district, thana_list=target_thanas_zone,
-                            widget_key_prefix="zone_district_thana"
-                        )
-
-    # =========================================================================
-    # ✅ नई सुविधा: जनपद HQ / परिक्षेत्र — व्यू-ओनली डैशबोर्ड
-    # =========================================================================
-    elif st.session_state.get("hierarchy_role") in ("district_hq", "range_hq"):
+    elif st.session_state.get("hierarchy_role") in ("district_hq", "range_hq", "zone_hq"):
         h_role = st.session_state.hierarchy_role
         h_scope_name = st.session_state.hierarchy_scope_name
         h_role_label = {
@@ -3078,65 +3200,9 @@ else:
             "range_hq": "🧭 परिक्षेत्र कार्यालय (व्यू-ओनली)",
             "zone_hq": "🌐 जोन कार्यालय (व्यू-ओनली)"
         }[h_role]
-
         st.markdown(f"<h2 style='color:#002147; margin-top:0;'>{h_role_label} — {h_scope_name}</h2>", unsafe_allow_html=True)
         st.info("ℹ️ यह सिर्फ देखने (व्यू-ओनली) के लिए है — यहाँ से कोई ड्यूटी लगाई/बदली/डिलीट नहीं की जा सकती।")
 
-        # ✅ नई सुविधा: कर्मी मास्टर खोज — पूरे जनपद के डेटाबेस में PNO/नाम से खोज
-        st.markdown("""
-            <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
-                        padding:10px 16px; border-radius:8px; font-weight:bold; font-size:17px;
-                        text-align:center; margin-top:10px; margin-bottom:8px;">
-                🔍 कर्मी मास्टर खोज (समस्त जनपद)
-            </div>
-        """, unsafe_allow_html=True)
-        hmst_c1, hmst_c2 = st.columns(2)
-        with hmst_c1:
-            hmst_search_pno = st.text_input("🔢 PNO से खोजें", "", key="h_mst_search_pno").strip()
-        with hmst_c2:
-            hmst_search_name = st.text_input("👤 नाम से खोजें", "", key="h_mst_search_name").strip()
-
-        if st.button("🔍 खोजें", type="primary", use_container_width=True, key="h_mst_search_btn"):
-            if not hmst_search_pno and not hmst_search_name:
-                st.warning("⚠️ कृपया PNO या नाम में से कम से कम एक भरें।")
-            else:
-                conn_hmst = get_db_connection()
-                if conn_hmst is not None:
-                    try:
-                        q_hmst = """
-                            SELECT e.pno_number AS 'PNO', e.emp_name AS 'नाम', e.designation AS 'पदनाम',
-                                   e.Thana AS 'थाना', d.district_name AS 'जनपद', e.mobile_number AS 'मोबाइल नंबर'
-                            FROM employees e
-                            LEFT JOIN thanas t ON t.thana_name = e.Thana
-                            LEFT JOIN districts d ON t.district_id = d.id
-                            WHERE 1=1
-                        """
-                        hmst_params = []
-                        if hmst_search_pno:
-                            q_hmst += " AND e.pno_number LIKE %s"
-                            hmst_params.append(f"%{hmst_search_pno}%")
-                        if hmst_search_name:
-                            q_hmst += " AND e.emp_name LIKE %s"
-                            hmst_params.append(f"%{hmst_search_name}%")
-                        q_hmst += " ORDER BY d.district_name, e.Thana, e.emp_name"
-
-                        df_hmst = pd.read_sql(q_hmst, conn_hmst, params=hmst_params)
-                        conn_hmst.close()
-
-                        if df_hmst.empty:
-                            st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
-                        else:
-                            df_hmst['मोबाइल नंबर'] = df_hmst['मोबाइल नंबर'].fillna("N/A")
-                            df_hmst.insert(0, 'क्रम सं.', range(1, len(df_hmst) + 1))
-                            st.success(f"✅ कुल {len(df_hmst)} कर्मी मिले।")
-                            st.dataframe(df_hmst, use_container_width=True, hide_index=True)
-                    except Exception as e_hmst:
-                        st.error(f"खोज त्रुटि: {e_hmst}")
-                        if conn_hmst.is_connected():
-                            conn_hmst.close()
-        st.markdown("---")
-
-        # अपने दायरे (scope) के सभी थाने निकालें
         if h_role == "district_hq":
             scope_thana_list = get_thanas_for_district_hq(h_scope_name)
         elif h_role == "range_hq":
@@ -3144,233 +3210,196 @@ else:
         else:
             scope_thana_list = get_thanas_for_zone_hq(h_scope_name)
 
-        if not scope_thana_list:
-            st.warning("⚠️ इस दायरे में अभी कोई थाना नहीं मिला।")
-        else:
-            # ✅ नई सुविधा: परिक्षेत्र/जोन लॉगिन में पहले जनपद चुनने का विकल्प
-            # (जनपद-HQ के लिए ज़रूरत नहीं, वहां वैसे भी सिर्फ 1 जिला होता है)
-            scope_thana_list_filtered = scope_thana_list
-            if h_role in ("range_hq", "zone_hq"):
-                if h_role == "range_hq":
-                    scope_district_list = get_districts_for_range(h_scope_name)
+        scope_thana_list_filtered = scope_thana_list
+        if h_role == "zone_hq":
+            zone_ranges_info = get_ranges_for_zone(h_scope_name)
+            sel_range = st.selectbox(
+                "🧭 परिक्षेत्र चुनें (वैकल्पिक)",
+                ["समस्त परिक्षेत्र"] + [r["range_name"] for r in zone_ranges_info],
+                key="hier_tab_range_sel"
+            )
+            if sel_range != "समस्त परिक्षेत्र":
+                if not is_range_functional(sel_range):
+                    st.error(f"⚠️ '{sel_range}' हेतु डेटा-स्ट्रक्चर तैयार नहीं है।")
+                    scope_thana_list_filtered = []
                 else:
-                    scope_district_list = get_districts_for_zone(h_scope_name)
-
-                hv_col0, hv_col1, hv_col2 = st.columns(3)
-                with hv_col0:
-                    h_view_district = st.selectbox(
-                        "🗺️ जनपद चुनें",
-                        ["सभी जनपद (इस दायरे के)"] + scope_district_list,
-                        key="hierarchy_view_district"
+                    sel_district_in_range = st.selectbox(
+                        "🗺️ जनपद चुनें (वैकल्पिक)",
+                        ["समस्त जनपद"] + get_districts_for_range(sel_range),
+                        key="hier_tab_dist_in_range_sel"
                     )
-                if h_view_district != "सभी जनपद (इस दायरे के)":
-                    scope_thana_list_filtered = get_thanas_for_district_hq(h_view_district)
-            else:
-                hv_col1, hv_col2 = st.columns(2)
+                    scope_thana_list_filtered = (
+                        get_thanas_for_range_hq(sel_range) if sel_district_in_range == "समस्त जनपद"
+                        else get_thanas_for_district_hq(sel_district_in_range)
+                    )
+        elif h_role == "range_hq":
+            sel_district = st.selectbox(
+                "🗺️ जनपद चुनें (वैकल्पिक)",
+                ["समस्त जनपद"] + get_districts_for_range(h_scope_name),
+                key="hier_tab_dist_sel"
+            )
+            if sel_district != "समस्त जनपद":
+                scope_thana_list_filtered = get_thanas_for_district_hq(sel_district)
 
-            if h_role in ("range_hq", "zone_hq") and h_view_district != "सभी जनपद (इस दायरे के)":
-                st.markdown(f"""
-                    <div class="available-counter">
-                        🗺️ जनपद <span>{h_view_district}</span> में कुल थाने: <span>{len(scope_thana_list_filtered)}</span>
-                    </div>
-                """, unsafe_allow_html=True)
-            else:
-                st.markdown(f"""
-                    <div class="available-counter">
-                        📊 इस दायरे में कुल थाने: <span>{len(scope_thana_list_filtered)}</span>
-                    </div>
-                """, unsafe_allow_html=True)
+        if not scope_thana_list_filtered:
+            st.warning("⚠️ इस दायरे/चयन में अभी कोई थाना नहीं मिला।")
+        else:
+            st.markdown(f"""
+                <div class="available-counter">
+                    📊 इस चयन में कुल थाने: <span>{len(scope_thana_list_filtered)}</span>
+                </div>
+            """, unsafe_allow_html=True)
 
-            with hv_col1:
-                h_view_date = st.date_input("📅 दिनांक चुनें", date.today(), key="hierarchy_view_date")
-            with hv_col2:
-                h_view_thana = st.selectbox(
-                    "🏢 थाना फ़िल्टर (वैकल्पिक)",
-                    ["सभी थाने (इस चयन के)"] + scope_thana_list_filtered,
-                    key="hierarchy_view_thana"
+            hier_tab1, hier_tab2, hier_tab3, hier_tab4 = st.tabs([
+                "📊 लाइव ड्यूटी ट्रैकर", "👮 कर्मी मास्टर खोज", "📅 रिपोर्ट", "🗓️ साप्ताहिक अवकाश"
+            ])
+
+                        # ---- टैब 1: लाइव ड्यूटी ट्रैकर (थाना-स्तर जैसा विस्तृत, सब-टैब सहित) ----
+            with hier_tab1:
+                render_hierarchy_full_live_status(
+                    scope_label=h_scope_name, thana_list=scope_thana_list_filtered,
+                    key_prefix=f"hier_tab1_{h_role}"
                 )
 
-            if st.button("🔍 लाइव डेटाबेस सिंक एवं रीफ्रेश करें", type="primary", use_container_width=True, key="hierarchy_refresh_btn"):
-                conn_h = get_db_connection()
-                if conn_h is not None:
-                    try:
-                        target_thana_filter = (
-                            scope_thana_list_filtered if h_view_thana == "सभी थाने (इस चयन के)" else [h_view_thana]
-                        )
-                        format_strings_h = ','.join(['%s'] * len(target_thana_filter))
+                        # ---- टैब 2: कर्मी मास्टर खोज (सम्पूर्ण जोन के समस्त जनपद/थानों में — दायरे से सीमित नहीं) ----
+            with hier_tab2:
+                st.caption("ℹ️ यह खोज जोन के सभी जनपदों/थानों में होती है — चाहे आप जनपद, परिक्षेत्र या जोन किसी भी स्तर से लॉगिन हों।")
+                hs_c1, hs_c2 = st.columns(2)
+                with hs_c1:
+                    hs_pno = st.text_input("🔍 PNO से खोजें", "", key="hier_tab2_pno").strip()
+                with hs_c2:
+                    hs_name = st.text_input("🔍 नाम से खोजें", "", key="hier_tab2_name").strip()
 
-                        cursor_h = conn_h.cursor()
-                        cursor_h.execute("SET NAMES utf8mb4;")
-
-                        cursor_h.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
-                        h_custom_pts = set([r[0] for r in cursor_h.fetchall()])
-
-                        q_emp_h = f"SELECT pno_number, emp_name, designation FROM employees WHERE Thana IN ({format_strings_h})"
-                        df_h_rem_emp = pd.read_sql(q_emp_h, conn_h, params=target_thana_filter)
-                        df_h_rem_emp['pno_clean'] = df_h_rem_emp['pno_number'].apply(norm_pno)
-
-                        # ✅ FIX: पहले यहाँ 'df_h_all' सिर्फ duty_date = चयनित-दिन वाली पंक्तियाँ
-                        # लाता था (overnight/yesterday-leg ड्यूटी छूट जाती थी), और साथ ही एक अलग,
-                        # पुराना डुप्लीकेट busy-check लॉजिक भी था — जिससे "कुल" व "ड्यूटी में लगे"
-                        # की गिनती आपस में मेल नहीं खाती थी। अब पूरे पोर्टल जैसे ही साझा
-                        # get_busy_employee_map() फंक्शन से — हर जगह बिल्कुल एक जैसा नतीजा मिलेगा।
-                        h_busy_pnos, h_busy_details, _ = get_busy_employee_map(
-                            target_thana_filter, h_view_date, conn=conn_h
-                        )
-
-                        df_h_all = df_h_rem_emp[df_h_rem_emp['pno_clean'].isin(h_busy_pnos)].copy()
-                        df_h_all['duty_details'] = df_h_all['pno_clean'].map(h_busy_details)
-                        df_h_all = df_h_all.rename(columns={'designation': 'rank_name'})[
-                            ['emp_name', 'pno_number', 'rank_name', 'duty_details']
-                        ]
-
-                        df_h_rem_available = df_h_rem_emp[~df_h_rem_emp['pno_clean'].isin(h_busy_pnos)]
-
-                        if not df_h_rem_available.empty:
-                            h_rem_row = {'क्र0सं0': 1}
-                            h_rem_row.update(df_h_rem_available['designation'].value_counts().to_dict())
-                            h_rem_row['कुल शेष कर्मी'] = df_h_rem_available.shape[0]
-                            df_h_remaining_summary = pd.DataFrame([h_rem_row])
-                        else:
-                            df_h_remaining_summary = pd.DataFrame([{'क्र0सं0': 1, 'कुल शेष कर्मी': 0}])
-
-                        if not df_h_all.empty:
-                            h_keywords = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
-                            df_h_all['श्रेणी'] = df_h_all['duty_details'].apply(
-                                lambda x: categorize_duty_detail(x, h_custom_pts, h_keywords)
-                            )
-                            df_h_crosstab = pd.crosstab(df_h_all['श्रेणी'], df_h_all['rank_name'], margins=True, margins_name='कुल')
-                        else:
-                            df_h_crosstab = None
-
-                        st.caption(f"🕒 अंतिम अपडेट: {datetime.now().strftime('%d-%m-%Y %H:%M:%S')}")
-                        render_unified_duty_summary_table(
-                            header_title=f"📊 {h_scope_name} — ड्यूटी सारांश दिनांक {h_view_date.strftime('%d-%m-%Y')}",
-                            df_busy=df_h_all, rank_col_busy='rank_name',
-                            df_all_emp=df_h_rem_emp, rank_col_emp='designation',
-                            df_available_emp=df_h_rem_available, rank_col_avail='designation'
-                        )
-                        render_thana_submission_status(scope_thana_list_filtered, h_view_date)
-
-                        st.markdown("---")
-
-                        # ---- संयुक्त लाइव सूची ----
-                        q_live_h = f"""
-                            SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
-                                   emp_name AS 'कर्मचारी का नाम', rank_name AS 'पदनाम',
-                                   thana AS 'थाना/शाखा', duty_details AS 'आवंटित ड्यूटी विवरण'
-                            FROM duty_allocations
-                            WHERE duty_date = %s AND thana IN ({format_strings_h})
-                            ORDER BY thana, rank_name, emp_name
-                        """
-                        df_live_h = pd.read_sql(q_live_h, conn_h, params=[h_view_date] + target_thana_filter)
-                        if 'PNO नंबर' in df_live_h.columns:
-                            df_live_h['PNO नंबर'] = df_live_h['PNO नंबर'].apply(norm_pno)
-
-                        st.markdown(f"#### 📊 संयुक्त लाइव सूची — {h_view_date.strftime('%d-%m-%Y')} (कुल: {len(df_live_h)})")
-                        if not df_live_h.empty:
-                            df_live_h.insert(0, 'क्रम सं.', range(1, len(df_live_h) + 1))
-                            st.dataframe(df_live_h, use_container_width=True, hide_index=True)
-                        else:
-                            st.info("💡 इस दिनांक के लिए कोई ड्यूटी रिकॉर्ड नहीं मिला।")
-
-                        cursor_h.close()
-                    except Exception as e_hierarchy:
-                        st.error(f"डेटाबेस त्रुटि: {str(e_hierarchy)}")
-                    finally:
-                        conn_h.close()
-
-        # ✅ नई सुविधा: इस दायरे (जनपद/परिक्षेत्र) के सभी कर्मियों में PNO/नाम से खोज
-        st.markdown("<br>", unsafe_allow_html=True)
-        st.markdown("""
-            <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
-                        padding:10px 16px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
-                        text-align:center;">
-                🔍 कर्मी खोज (इस दायरे के सभी थाने)
-            </div>
-        """, unsafe_allow_html=True)
-        h_search_col1, h_search_col2 = st.columns(2)
-        with h_search_col1:
-            h_staff_search_pno = st.text_input("🔍 PNO से खोजें", "", key="h_staff_search_pno_v1").strip()
-        with h_search_col2:
-            h_staff_search_name = st.text_input("🔍 नाम से खोजें", "", key="h_staff_search_name_v1").strip()
-
-        if h_staff_search_pno or h_staff_search_name:
-            if not scope_thana_list_filtered:
-                st.info("ℹ️ इस दायरे में अभी कोई थाना नहीं मिला।")
-            else:
-                conn_h_search = get_db_connection()
-                if conn_h_search is not None:
-                    try:
-                        fmt_h_search = ','.join(['%s'] * len(scope_thana_list_filtered))
-                        q_h_search = f"""
-                            SELECT pno_number AS 'PNO', emp_name AS 'नाम', designation AS 'पदनाम',
-                                   Thana AS 'थाना', mobile_number AS 'मोबाइल नंबर'
-                            FROM employees WHERE Thana IN ({fmt_h_search})
-                        """
-                        h_search_params = list(scope_thana_list_filtered)
-                        if h_staff_search_pno:
-                            q_h_search += " AND pno_number LIKE %s"
-                            h_search_params.append(f"%{h_staff_search_pno}%")
-                        if h_staff_search_name:
-                            q_h_search += " AND emp_name LIKE %s"
-                            h_search_params.append(f"%{h_staff_search_name}%")
-                        df_h_search_result = pd.read_sql(q_h_search, conn_h_search, params=h_search_params)
-                        conn_h_search.close()
-                        if not df_h_search_result.empty:
-                            st.success(f"✅ कुल {len(df_h_search_result)} कर्मी मिले।")
-                            st.dataframe(df_h_search_result.reset_index(drop=True), use_container_width=True, hide_index=True)
-                        else:
-                            st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
-                    except Exception as e_h_search:
-                        st.error(f"कर्मी खोज त्रुटि: {e_h_search}")
-                        if conn_h_search.is_connected():
-                            conn_h_search.close()
-
-                    # ✅ नई सुविधा: साप्ताहिक अवकाश — इस दायरे (जनपद/परिक्षेत्र/जोन) के सभी थानों का
-        st.markdown("<br>", unsafe_allow_html=True)
-        st.markdown("""
-            <div style="background: linear-gradient(90deg, #C2186B 0%, #FF4FA3 100%); color:#fff;
-                        padding:10px 16px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
-                        text-align:center;">
-                🗓️ साप्ताहिक अवकाश (इस दायरे के सभी थाने)
-            </div>
-        """, unsafe_allow_html=True)
-        h_wo_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="h_wo_view_date")
-
-        if scope_thana_list_filtered:
-            conn_h_wo = get_db_connection()
-            if conn_h_wo is not None:
-                try:
-                    format_strings_h_wo = ','.join(['%s'] * len(scope_thana_list_filtered))
-                    q_h_wo = f"""
-                        SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date
-                        FROM weekly_off_tracking
-                        WHERE thana_name IN ({format_strings_h_wo}) AND weekly_off_date = %s
-                        ORDER BY thana_name, emp_name
-                    """
-                    df_h_wo = pd.read_sql(q_h_wo, conn_h_wo, params=scope_thana_list_filtered + [h_wo_view_date])
-                    conn_h_wo.close()
-
-                    if not df_h_wo.empty:
-                        df_h_wo_display = pd.DataFrame({
-                            "थाना": df_h_wo['thana_name'],
-                            "कर्मी का नाम": df_h_wo['emp_name'],
-                            "पदनाम": df_h_wo['rank_name'],
-                            "PNO": df_h_wo['pno_number'].apply(norm_pno),
-                            "मोबाइल नंबर": df_h_wo['mobile_number'].fillna("N/A"),
-                            "ड्यूटी प्वाइंट": df_h_wo['duty_point'].apply(strip_duty_datetime_range),
-                            "साप्ताहिक अवकाश दिनांक": df_h_wo['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
-                        })
-                        df_h_wo_display.insert(0, 'क्रम सं.', range(1, len(df_h_wo_display) + 1))
-                        st.success(f"✅ कुल {len(df_h_wo_display)} कर्मी।")
-                        st.dataframe(df_h_wo_display, use_container_width=True, hide_index=True)
+                if st.button("🔍 खोजें", type="primary", use_container_width=True, key="hier_tab2_btn"):
+                    if not hs_pno and not hs_name:
+                        st.warning("⚠️ कृपया PNO या नाम में से कम से कम एक भरें।")
                     else:
-                        st.info("ℹ️ इस दिनांक को इस दायरे में साप्ताहिक अवकाश निर्धारित नहीं है।")
-                except Exception as e_h_wo:
-                    st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_h_wo}")
-                    if conn_h_wo.is_connected():
-                        conn_h_wo.close()
+                        conn_hs = get_db_connection()
+                        if conn_hs is not None:
+                            try:
+                                q_hs = """
+                                    SELECT e.pno_number AS 'PNO', e.emp_name AS 'नाम', e.designation AS 'पदनाम',
+                                           e.Thana AS 'थाना', d.district_name AS 'जनपद', e.mobile_number AS 'मोबाइल नंबर'
+                                    FROM employees e
+                                    LEFT JOIN thanas t ON t.thana_name = e.Thana
+                                    LEFT JOIN districts d ON t.district_id = d.id
+                                    WHERE 1=1
+                                """
+                                hs_params = []
+                                if hs_pno:
+                                    q_hs += " AND e.pno_number LIKE %s"
+                                    hs_params.append(f"%{hs_pno}%")
+                                if hs_name:
+                                    q_hs += " AND e.emp_name LIKE %s"
+                                    hs_params.append(f"%{hs_name}%")
+                                q_hs += " ORDER BY d.district_name, e.Thana, e.emp_name"
+                                df_hs = pd.read_sql(q_hs, conn_hs, params=hs_params)
+                                conn_hs.close()
+                                if df_hs.empty:
+                                    st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
+                                else:
+                                    df_hs['मोबाइल नंबर'] = df_hs['मोबाइल नंबर'].fillna("N/A")
+                                    df_hs.insert(0, 'क्रम सं.', range(1, len(df_hs) + 1))
+                                    st.success(f"✅ कुल {len(df_hs)} कर्मी मिले।")
+                                    st.dataframe(df_hs.reset_index(drop=True), use_container_width=True, hide_index=True)
+                            except Exception as e_hs:
+                                st.error(f"कर्मी खोज त्रुटि: {e_hs}")
+                                if conn_hs.is_connected():
+                                    conn_hs.close()
+
+            # ---- टैब 3: रिपोर्ट (दिनांक रेंज) ----
+            with hier_tab3:
+                hr_c1, hr_c2, hr_c3 = st.columns(3)
+                with hr_c1:
+                    hr_from = st.date_input("तिथि (From)", date.today(), key="hier_tab3_from")
+                with hr_c2:
+                    hr_to = st.date_input("तिथि (To)", date.today(), key="hier_tab3_to")
+                with hr_c3:
+                    hr_thana = st.selectbox(
+                        "थाना फ़िल्टर", ["इस दायरे के सभी थाने"] + scope_thana_list_filtered, key="hier_tab3_thana"
+                    )
+
+                if st.button("🔍 रिपोर्ट निकालें", type="primary", use_container_width=True, key="hier_tab3_btn"):
+                    if hr_from > hr_to:
+                        st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
+                    else:
+                        conn_hr = get_db_connection()
+                        if conn_hr is not None:
+                            try:
+                                target_thanas_hr = scope_thana_list_filtered if hr_thana == "इस दायरे के सभी थाने" else [hr_thana]
+                                fmt_hr = ','.join(['%s'] * len(target_thanas_hr))
+                                q_hr = f"""
+                                    SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
+                                           emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
+                                           thana AS 'थाना', duty_details AS 'ड्यूटी विवरण'
+                                    FROM duty_allocations
+                                    WHERE duty_date BETWEEN %s AND %s AND thana IN ({fmt_hr})
+                                    ORDER BY duty_date ASC, thana ASC
+                                """
+                                df_hr = pd.read_sql(q_hr, conn_hr, params=[hr_from, hr_to] + target_thanas_hr)
+                                conn_hr.close()
+                                if df_hr.empty:
+                                    st.info("💡 चयनित फ़िल्टर के अनुसार कोई ड्यूटी रिकॉर्ड नहीं मिला।")
+                                    st.session_state.hier_report_df = None
+                                else:
+                                    df_hr['PNO नंबर'] = df_hr['PNO नंबर'].apply(norm_pno)
+                                    df_hr.insert(0, 'क्रम सं.', range(1, len(df_hr) + 1))
+                                    st.session_state.hier_report_df = df_hr
+                                    st.success(f"✅ कुल {len(df_hr)} ड्यूटी रिकॉर्ड मिले।")
+                            except Exception as e_hr:
+                                st.error(f"रिपोर्ट त्रुटि: {e_hr}")
+                                if conn_hr.is_connected():
+                                    conn_hr.close()
+
+                if st.session_state.get('hier_report_df') is not None:
+                    df_hr_show = st.session_state.hier_report_df
+                    st.dataframe(df_hr_show, use_container_width=True, hide_index=True)
+                    import io as _io_hier_rep
+                    hr_buf = _io_hier_rep.BytesIO()
+                    with pd.ExcelWriter(hr_buf, engine='openpyxl') as writer:
+                        df_hr_show.to_excel(writer, index=False, sheet_name='ड्यूटी रिपोर्ट')
+                    hr_buf.seek(0)
+                    st.download_button(
+                        label="⬇️ Excel में डाउनलोड करें", data=hr_buf,
+                        file_name=f"{h_scope_name}_duty_report.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True, key="hier_tab3_download"
+                    )
+
+            # ---- टैब 4: साप्ताहिक अवकाश ----
+            with hier_tab4:
+                hw_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="hier_tab4_date")
+                conn_hw = get_db_connection()
+                if conn_hw is not None:
+                    try:
+                        fmt_hw = ','.join(['%s'] * len(scope_thana_list_filtered))
+                        q_hw = f"""
+                            SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date
+                            FROM weekly_off_tracking
+                            WHERE thana_name IN ({fmt_hw}) AND weekly_off_date = %s
+                            ORDER BY thana_name, emp_name
+                        """
+                        df_hw = pd.read_sql(q_hw, conn_hw, params=scope_thana_list_filtered + [hw_view_date])
+                        conn_hw.close()
+                        if not df_hw.empty:
+                            df_hw_disp = pd.DataFrame({
+                                "थाना": df_hw['thana_name'],
+                                "कर्मी का नाम": df_hw['emp_name'],
+                                "पदनाम": df_hw['rank_name'],
+                                "PNO": df_hw['pno_number'].apply(norm_pno),
+                                "मोबाइल नंबर": df_hw['mobile_number'].fillna("N/A"),
+                                "ड्यूटी प्वाइंट": df_hw['duty_point'].apply(strip_duty_datetime_range),
+                                "साप्ताहिक अवकाश दिनांक": df_hw['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
+                            })
+                            df_hw_disp.insert(0, 'क्रम सं.', range(1, len(df_hw_disp) + 1))
+                            st.success(f"✅ कुल {len(df_hw_disp)} कर्मी।")
+                            st.dataframe(df_hw_disp, use_container_width=True, hide_index=True)
+                        else:
+                            st.info("ℹ️ इस दिनांक को इस दायरे में साप्ताहिक अवकाश निर्धारित नहीं है।")
+                    except Exception as e_hw:
+                        st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_hw}")
+                        if conn_hw.is_connected():
+                            conn_hw.close()
     # =========================================================================
     # ✅ नई सुविधा: CIRCLE (सर्किल) USER VIEW — सिर्फ अपने सर्किल के थानों का
     # लाइव ड्यूटी ट्रैकर दिखेगा (HQ Tab1 जैसा, पर सिर्फ सर्किल तक सीमित)
@@ -3516,7 +3545,7 @@ else:
             pass
 
         st.markdown("---")
-        if st.button("🔍 लाइव डेटाबेस सिंक एवं रीफ्रेश करें", type="primary", use_container_width=True, key="circle_refresh_btn_v1"):
+        if st.button("🔍 **लाइव ड्यूटी चेक करें**", type="primary", use_container_width=True, key="circle_refresh_btn_v1"):
             if not circle_thana_list:
                 st.info("💡 इस सर्किल में कोई थाना मैप नहीं है।")
             else:
@@ -7606,15 +7635,55 @@ else:
 
                             df_today_all[['दिनांक और समय से', 'दिनांक और समय तक']] = df_today_all.apply(_extract_start_end_th, axis=1)
                             df_today_all['ड्यूटी विवरण'] = df_today_all['ड्यूटी विवरण'].apply(strip_duty_datetime_range)
-                            df_th_manual = df_today_all[df_today_all['__श्रेणी__'] == 'मैनुअल ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+                            # ✅ नई सुविधा: मैनुअल व विशेष ड्यूटी अब एक ही सूची में मिला दी गई
+                            # हैं (आपकी माँग अनुसार) — अलग-अलग टैब में भ्रम नहीं रहेगा।
+                            df_th_manual_special = df_today_all[
+                                df_today_all['__श्रेणी__'].isin(['मैनुअल ड्यूटी', 'विशेष ड्यूटी'])
+                            ].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
                             df_th_auto = df_today_all[df_today_all['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
                             df_th_leave = df_today_all[df_today_all['__श्रेणी__'] == 'अवकाश'].drop(columns=['__श्रेणी__', 'दिनांक और समय से', 'दिनांक और समय तक'])
-                            df_th_special = df_today_all[df_today_all['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns=['__श्रेणी__', 'अवकाश से', 'अवकाश तक'])
+
+                            # ✅ नई सुविधा: "विशेष ड्यूटी" नाम की जगह अब — बाह्य ड्यूटी (विवेचना/
+                            # खेलकूद/सम्बद्धता/अन्य जगह/मुल्जिम ड्यूटी) जिनकी वापसी अभी दर्ज नहीं
+                            # हुई। यह "आज" की सीमा से बाहर, स्वतंत्र क्वेरी है — क्योंकि प्रस्थान
+                            # हफ़्तों/महीनों पहले भी हो सकता है, duty_date "आज/कल" तक सीमित नहीं।
+                            df_th_pending_return = pd.DataFrame()
+                            conn_th_pending_ret = get_db_connection()
+                            if conn_th_pending_ret is not None:
+                                try:
+                                    cursor_th_pending_ret = conn_th_pending_ret.cursor()
+                                    cursor_th_pending_ret.execute("SET NAMES utf8mb4;")
+                                    cursor_th_pending_ret.execute("""
+                                        SELECT pno_number, emp_name, rank_name, duty_details
+                                        FROM duty_allocations
+                                        WHERE thana = %s AND duty_details LIKE '%%(वापसी दर्ज होना शेष)%%'
+                                        ORDER BY emp_name ASC
+                                    """, [assigned_thana])
+                                    _pending_ret_rows = cursor_th_pending_ret.fetchall()
+                                    cursor_th_pending_ret.close()
+                                    conn_th_pending_ret.close()
+                                    import re as _re_pending_ret
+                                    _pending_ret_list = []
+                                    for _pr_pno, _pr_name, _pr_rank, _pr_details in _pending_ret_rows:
+                                        _dep_m = _re_pending_ret.search(
+                                            r'प्रस्थान:\s*(\d{2}\.\d{2}\.\d{4}\s+\d{1,2}:\d{2})', _pr_details or ""
+                                        )
+                                        _dep_txt = _dep_m.group(1) if _dep_m else "—"
+                                        _pending_ret_list.append({
+                                            "कर्मी का नाम": _pr_name, "पदनाम": _pr_rank,
+                                            "PNO": norm_pno(_pr_pno),
+                                            "ड्यूटी विवरण": strip_duty_datetime_range(_pr_details or ""),
+                                            "प्रस्थान समय": _dep_txt
+                                        })
+                                    df_th_pending_return = pd.DataFrame(_pending_ret_list)
+                                except Exception:
+                                    if conn_th_pending_ret.is_connected():
+                                        conn_th_pending_ret.close()
 
                             st.markdown(
-                                f"📊 **कुल आज: {len(df_today_all)}** | ✋ मैनुअल: **{len(df_th_manual)}** | "
+                                f"📊 **कुल आज: {len(df_today_all)}** | ✋⭐ मैनुअल/विशेष: **{len(df_th_manual_special)}** | "
                                 f"🤖 ऑटो: **{len(df_th_auto)}** | 🏖️ अवकाश: **{len(df_th_leave)}** | "
-                                f"⭐ विशेष: **{len(df_th_special)}**"
+                                f"🧭 बाह्य (वापसी लंबित): **{len(df_th_pending_return)}**"
                             )
                             st.markdown("---")
 
@@ -7649,21 +7718,21 @@ else:
                             # bold सपोर्ट करते हैं (जैसे इसी फ़ाइल में "मैनुअल ड्यूटी"/
                             # "अवकाश फीडिंग" टैब में पहले से इस्तेमाल हो रहा है)।
                             th_live_t1, th_live_t2, th_live_t3, th_live_t4, th_live_t5, th_live_t6 = st.tabs([
-                                f"✋ **मैनुअल ({len(df_th_manual)})**",
+                                f"✋⭐ **मैनुअल / विशेष ड्यूटी ({len(df_th_manual_special)})**",
                                 f"🤖 **ऑटो-ड्यूटी ({len(df_th_auto)})**",
                                 f"🏖️ **अवकाश ({len(df_th_leave)})**",
-                                f"⭐ **विशेष ड्यूटी ({len(df_th_special)})**",
+                                f"⭐ **बाह्य ड्यूटी (वापसी लंबित) ({len(df_th_pending_return)})**",
                                 f"📊 **संयुक्त सूची ({len(df_today_all)})**",
                                 f"🟢 **शेष/उपलब्ध ({len(df_th_remaining_staff)})**"
                             ])
 
                             with th_live_t1:
-                                if not df_th_manual.empty:
-                                    df_m2 = df_th_manual.sort_values(by='ड्यूटी विवरण', kind='stable').reset_index(drop=True)
+                                if not df_th_manual_special.empty:
+                                    df_m2 = df_th_manual_special.sort_values(by='ड्यूटी विवरण', kind='stable').reset_index(drop=True)
                                     df_m2.insert(0, 'क्रम सं.', range(1, len(df_m2) + 1))
                                     st.dataframe(df_m2, use_container_width=True, hide_index=True)
                                 else:
-                                    st.info("✋ आज कोई मैनुअल ड्यूटी नहीं लगी है।")
+                                    st.info("✋⭐ आज कोई मैनुअल/विशेष ड्यूटी नहीं लगी है।")
 
                             with th_live_t2:
                                 if not df_th_auto.empty:
@@ -7682,12 +7751,13 @@ else:
                                     st.info("🏖️ आज कोई कर्मी अवकाश पर नहीं है।")
 
                             with th_live_t4:
-                                if not df_th_special.empty:
-                                    df_s2 = df_th_special.sort_values(by='कर्मी का नाम', kind='stable').reset_index(drop=True)
-                                    df_s2.insert(0, 'क्रम सं.', range(1, len(df_s2) + 1))
-                                    st.dataframe(df_s2, use_container_width=True, hide_index=True)
+                                st.caption("ℹ️ यह सूची उन कर्मियों की है जिनकी विवेचना/खेलकूद/सम्बद्धता/अन्य जगह/मुल्जिम ड्यूटी लगाते समय वापसी निश्चित नहीं बताई गई थी — चाहे प्रस्थान आज हुआ हो या पहले किसी भी दिन। वापसी दर्ज करने के लिए '🔙 वापसी दर्ज करें' टैब में जाएं।")
+                                if not df_th_pending_return.empty:
+                                    df_pr2 = df_th_pending_return.sort_values(by='कर्मी का नाम', kind='stable').reset_index(drop=True)
+                                    df_pr2.insert(0, 'क्रम सं.', range(1, len(df_pr2) + 1))
+                                    st.dataframe(df_pr2, use_container_width=True, hide_index=True)
                                 else:
-                                    st.info("⭐ आज कोई विशेष ड्यूटी दर्ज नहीं है।")
+                                    st.info("✅ फ़िलहाल कोई कर्मी 'वापसी दर्ज होना शेष' स्थिति में नहीं है।")
 
                             with th_live_t5:
                                 df_th_combined = df_today_all.rename(columns={'__श्रेणी__': 'श्रेणी'}).drop(columns=['अवकाश से', 'अवकाश तक'])
