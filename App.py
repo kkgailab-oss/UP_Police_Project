@@ -279,7 +279,7 @@ def render_colorful_summary_box(title_left, df_left, empty_msg_left, title_right
 # क्र0सं0 | कर्मी विवरण | <हर पद का कॉलम> — 4 पंक्तियाँ:
 # कुल उपलब्ध कर्मी / ड्यूटी में लगे / अवकाश पर गये / शेष कर्मी
 RANK_DISPLAY_ORDER = [
-    "प्रभारी निरीक्षक","निरीक्षक", "थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
+    "प्रभारी निरीक्षक","निरीक्षक", "थाना प्रभारी", "उप निरीक्षक", "महिला उप निरीक्षक",
     "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "महिला मुख्य आरक्षी",
     "आरक्षी", "महिला आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
     "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -299,20 +299,30 @@ def render_unified_duty_summary_table(header_title, df_busy, rank_col_busy,
     df_all_emp: थाने के समस्त पंजीकृत कर्मी (rank कॉलम नाम rank_col_emp)
     df_available_emp: शेष/उपलब्ध कर्मी (rank कॉलम नाम rank_col_avail)
     """
-    total_by_rank = (
-        df_all_emp[rank_col_emp].value_counts().to_dict()
-        if df_all_emp is not None and not df_all_emp.empty else {}
-    )
-    avail_by_rank = (
-        df_available_emp[rank_col_avail].value_counts().to_dict()
-        if df_available_emp is not None and not df_available_emp.empty else {}
-    )
+    # ✅ FIX: DB में पदनाम कहीं आगे-पीछे स्पेस सहित तो कहीं बिना स्पेस के दर्ज हैं
+    # (जैसे "उप निरीक्षक " बनाम "उप निरीक्षक") — इससे एक ही पद की गिनती दो अलग
+    # कॉलमों में बँट जाती थी और कुछ कॉलम टेबल के दाहिने छोर पर चले जाते थे।
+    # अब गिनती से पहले पदनाम को एक-रूप (normalize) किया जाता है।
+    def _norm_rank_series(df, col):
+        if df is None or df.empty or col not in df.columns:
+            return None
+        s = df[col].astype(str).str.replace(r'\s+', ' ', regex=True).str.strip()
+        return s.replace({'': 'अन्य', 'None': 'अन्य', 'nan': 'अन्य'})
+
+    _s_total = _norm_rank_series(df_all_emp, rank_col_emp)
+    total_by_rank = _s_total.value_counts().to_dict() if _s_total is not None else {}
+
+    _s_avail = _norm_rank_series(df_available_emp, rank_col_avail)
+    avail_by_rank = _s_avail.value_counts().to_dict() if _s_avail is not None else {}
+
     duty_by_rank, leave_by_rank = {}, {}
     if df_busy is not None and not df_busy.empty and 'श्रेणी' in df_busy.columns:
         leave_sub = df_busy[df_busy['श्रेणी'] == 'अवकाश']
         duty_sub = df_busy[df_busy['श्रेणी'] != 'अवकाश']
-        leave_by_rank = leave_sub[rank_col_busy].value_counts().to_dict()
-        duty_by_rank = duty_sub[rank_col_busy].value_counts().to_dict()
+        _s_leave = _norm_rank_series(leave_sub, rank_col_busy)
+        _s_duty = _norm_rank_series(duty_sub, rank_col_busy)
+        leave_by_rank = _s_leave.value_counts().to_dict() if _s_leave is not None else {}
+        duty_by_rank = _s_duty.value_counts().to_dict() if _s_duty is not None else {}
 
     ranks_final = _ordered_ranks(
         set(total_by_rank) | set(duty_by_rank) | set(leave_by_rank) | set(avail_by_rank)
@@ -485,7 +495,7 @@ def render_hierarchy_full_live_status(scope_label, thana_list, key_prefix):
         key=f"{key_prefix}_view_date_{date.today().isoformat()}"
     )
 
-    # ---- सारांश टेबल ----
+        # ---- सारांश टेबल ----
     df_all = pd.DataFrame()
     df_rem_available = pd.DataFrame()
     df_remaining_summary = pd.DataFrame([{'क्र0सं0': 1, 'कुल शेष कर्मी': 0}])
@@ -494,10 +504,12 @@ def render_hierarchy_full_live_status(scope_label, thana_list, key_prefix):
         if conn_summary is not None:
             cursor_summary = conn_summary.cursor()
             cursor_summary.execute("SET NAMES utf8mb4;")
+            # ✅ FIX: थाना नाम में आगे-पीछे स्पेस होने पर मैच फेल हो जाता था और
+            # थाने के कस्टम ड्यूटी-पॉइंट कभी नहीं मिलते थे — अब strip/lower करके भेजा जा रहा है।
             fmt_pts = ','.join(['%s'] * len(active_thana_list))
             cursor_summary.execute(
                 f"SELECT LOWER(TRIM(point_name)) FROM thana_duty_points WHERE LOWER(TRIM(thana_name)) IN ({fmt_pts})",
-                active_thana_list
+                [str(t).strip().lower() for t in active_thana_list]
             )
             custom_pts = set([r[0] for r in cursor_summary.fetchall()])
 
@@ -520,6 +532,16 @@ def render_hierarchy_full_live_status(scope_label, thana_list, key_prefix):
                 ['emp_name', 'pno_number', 'rank_name', 'duty_details', 'Thana']
             ]
 
+            # ✅ FIX: यहाँ 'श्रेणी' कॉलम बनता ही नहीं था — इसलिए जनपद/परिक्षेत्र/जोन
+            # स्तर की सारांश तालिका में "ड्यूटी में लगे" व "अवकाश" पंक्तियाँ हमेशा 0
+            # दिखती थीं, जबकि थाना/सर्किल/HQ स्तर पर सही आती थीं। अब वहीं जैसा
+            # वर्गीकरण यहाँ भी — हर स्तर पर एक जैसा नतीजा मिलेगा।
+            if not df_all.empty:
+                kw_hier = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+                df_all['श्रेणी'] = df_all['duty_details'].apply(
+                    lambda x: categorize_duty_detail(x, custom_pts, kw_hier)
+                )
+
             df_rem_available = df_rem_emp[~df_rem_emp['pno_clean'].isin(busy_pnos_rem)]
             if not df_rem_available.empty:
                 rem_row = {'क्र0सं0': 1}
@@ -534,8 +556,12 @@ def render_hierarchy_full_live_status(scope_label, thana_list, key_prefix):
                 df_available_emp=df_rem_available, rank_col_avail='designation'
             )
             render_thana_submission_status(active_thana_list, view_date)
-    except Exception:
-        pass
+        else:
+            st.warning("⚠️ डेटाबेस कनेक्शन नहीं मिल सका — सारांश नहीं दिखाया जा सकता।")
+    # ✅ FIX: पहले यहाँ silent 'pass' था — किसी भी त्रुटि पर पूरा सारांश बिना
+    # किसी संदेश के गायब हो जाता था। अब त्रुटि स्क्रीन पर दिखेगी।
+    except Exception as e_hier_sum:
+        st.error(f"⚠️ सारांश लोड नहीं हो सका: {e_hier_sum}")
 
     st.markdown("---")
 
@@ -2432,7 +2458,7 @@ else:
                             # ✅ FIX: DESIGNATION_LIST यहाँ scope में उपलब्ध नहीं थी, इसलिए
                             # पूरी मान्य पद-सूची सीधे यहीं परिभाषित कर दी गई है।
                             FULL_DESIGNATION_LIST_FOR_DELETE = [
-                                "प्रभारी निरीक्षक","निरीक्षक","थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                                "प्रभारी निरीक्षक","निरीक्षक","थाना प्रभारी", "उप निरीक्षक", "महिला उप निरीक्षक",
                                 "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी",
                                 "आरक्षी", "महिला आरक्षी", "महिला मुख्य आरक्षी",
                                 "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल", "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -2810,7 +2836,7 @@ else:
             with rc4:
                 range_rank = st.selectbox(
                     "पदनाम फ़िल्टर",
-                    ["सभी पदनाम", "प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                    ["सभी पदनाम", "प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक", "महिला उप निरीक्षक",
                      "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "आरक्षी", "महिला आरक्षी",
                      "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
                      "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
@@ -6551,7 +6577,7 @@ else:
                 with trc3:
                     th_range_rank = st.selectbox(
                         "पदनाम फ़िल्टर",
-                        ["सभी पदनाम","प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक ", "महिला उप निरीक्षक",
+                        ["सभी पदनाम","प्रभारी निरीक्षक", "निरीक्षक","थाना प्रभारी", "उप निरीक्षक", "महिला उप निरीक्षक",
                          "सहायक उप निरीक्षक (ASI)", "मुख्य आरक्षी", "आरक्षी", "महिला आरक्षी",
                          "महिला मुख्य आरक्षी", "ड्राइवर कांस्टेबल", "रीडर कांस्टेबल",
                          "कम्प्यूटर ऑपरेटर ग्रेड-ए", "कम्प्यूटर ऑपरेटर ग्रेड-बी",
