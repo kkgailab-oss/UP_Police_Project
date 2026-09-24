@@ -6086,6 +6086,7 @@ else:
                                     conn_emp_chk.close()
 
                             valid_rows_emp = []
+                            designation_list_trimmed = {d.strip(): d for d in DESIGNATION_LIST}   # ← नई लाइन जोड़ें
                             for ex_idx, ex_row in df_emp_raw.iterrows():
                                 row_label = f"पंक्ति {ex_idx + 2}"
                                 _errs_before = len(emp_row_errors)
@@ -6106,7 +6107,7 @@ else:
                                 pno_val_clean = norm_pno(pno_val)
                                 if not name_val:
                                     emp_row_errors.append(f"{row_label} (PNO: {pno_val_clean}): कर्मी_का_नाम खाली है।")
-                                    designation_list_trimmed = {d.strip(): d for d in DESIGNATION_LIST}
+                                    continue
                                 if desig_val not in designation_list_trimmed:
                                     emp_row_errors.append(
                                         f"{row_label} (PNO: {pno_val_clean}): पदनाम '{desig_val}' ड्रॉपडाउन सूची से हूबहू मेल नहीं खाता — यह कर्मी जोड़ा नहीं जाएगा।"
