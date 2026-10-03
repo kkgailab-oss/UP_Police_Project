@@ -4282,7 +4282,11 @@ else:
                 st.markdown("#### 📅 प्रस्थान एवं वापसी विवरण")
                 oe_c1, oe_c2 = st.columns(2)
                 with oe_c1:
-                    oe_dep_date = st.date_input("प्रस्थान दिनांक", date.today(), key="oe_dep_date")
+                    oe_dep_date = st.date_input(
+                        "प्रस्थान दिनांक (केवल आज की)", date.today(),
+                        min_value=date.today(), max_value=date.today(),
+                        key="oe_dep_date_v2"
+                    )
                     oe_dep_time = st.time_input("प्रस्थान समय", value=dt_module.time(9, 0), key="oe_dep_time")
                     open_ended_departure_dt = datetime.combine(oe_dep_date, oe_dep_time)
                 with oe_c2:
@@ -4781,7 +4785,11 @@ else:
                     st.markdown("#### 📅 प्रस्थान एवं वापसी विवरण")
                     mdep_c1, mdep_c2 = st.columns(2)
                     with mdep_c1:
-                        mdep_date = st.date_input("प्रस्थान दिनांक", form_date, min_value=date.today(), key="manual_dep_date_v1")
+                        mdep_date = st.date_input(
+                            "प्रस्थान दिनांक (केवल आज की)", date.today(),
+                            min_value=date.today(), max_value=date.today(),
+                            key="manual_dep_date_v2"
+                        )
                         mdep_time = st.time_input("प्रस्थान समय", value=dt_module.time(9, 0), key="manual_dep_time_v1")
                         manual_departure_dt = datetime.combine(mdep_date, mdep_time)
                     with mdep_c2:
