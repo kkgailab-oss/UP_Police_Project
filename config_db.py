@@ -16,7 +16,7 @@ class DBConfig:
 
     #Local credentials
     # DB_PASS = "Virajsri2026"
-    # DB_NAME = "blr_police"
+    #DB_NAME = "blr_police"
 
 
 
