@@ -4,6 +4,10 @@ import secrets
 import bcrypt
 import datetime as dt_module
 from datetime import datetime, date
+import os
+os.environ['TZ'] = 'Asia/Kolkata'
+if hasattr(time, 'tzset'):
+    time.tzset()
 # तृतीय-पक्षीय महत्वपूर्ण लाइब्रेरीज़
 from numpy import long
 import streamlit as st
