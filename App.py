@@ -8368,6 +8368,7 @@ else:
                     st.error(f"सूची लोड त्रुटि: {e_ret_view}")
                     if conn_ret_view.is_connected():
                         conn_ret_view.close()
+                        
 
             if df_open_returns.empty:
                 st.info("✅ फ़िलहाल कोई कर्मी 'वापसी दर्ज होना शेष' स्थिति में नहीं है।")
