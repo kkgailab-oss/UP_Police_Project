@@ -8474,7 +8474,7 @@ else:
                             conn_mst.close()
 
                             if df_mst.empty:
-                                st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
+                                st.warning("⚠️ खोज के अनुसार कोई कर्मी नहीं मिला।")
                             else:
                                 df_mst['मोबाइल नंबर'] = df_mst['मोबाइल नंबर'].fillna("N/A")
                                 df_mst.insert(0, 'क्रम सं.', range(1, len(df_mst) + 1))
