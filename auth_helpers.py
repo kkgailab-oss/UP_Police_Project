@@ -15,17 +15,15 @@ import bcrypt
 import mysql.connector
 from config_db import DBConfig
 
-DB_HOST = DBConfig.DB_HOST
-DB_PORT = DBConfig.DB_PORT
-DB_USER = DBConfig.DB_USER
-DB_PASS = DBConfig.DB_PASS
-DB_NAME = DBConfig.DB_NAME
-
-
 def _get_conn():
     return mysql.connector.connect(
-        host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASS, database=DB_NAME,
-        charset="utf8mb4", use_unicode=True
+        host=DBConfig.host(),
+        port=DBConfig.port(),
+        user=DBConfig.user(),
+        password=DBConfig.password(),
+        database=DBConfig.database(),
+        charset="utf8mb4",
+        use_unicode=True,
     )
 
 

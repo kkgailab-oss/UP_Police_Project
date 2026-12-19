@@ -1882,20 +1882,14 @@ components.html("""
 # =============================================================================
 # चरण 2: डेटाबेस कनेक्शन
 # =============================================================================
-DB_HOST = DBConfig.DB_HOST
-DB_PORT = DBConfig.DB_PORT
-DB_USER = DBConfig.DB_USER
-DB_PASS = DBConfig.DB_PASS
-DB_NAME = DBConfig.DB_NAME
- 
 def get_db_connection():
     try:
         connection = mysql.connector.connect(
-            host=DB_HOST,
-            port=DB_PORT,
-            user=DB_USER,
-            password=DB_PASS,
-            database=DB_NAME,
+            host=DBConfig.host(),
+            port=DBConfig.port(),
+            user=DBConfig.user(),
+            password=DBConfig.password(),
+            database=DBConfig.database(),
             charset='utf8mb4',
             use_unicode=True
         )

@@ -28,10 +28,11 @@ import mysql.connector
 import pandas as pd
 from config_db import DBConfig
 
-DB_HOST = DBConfig.DB_HOST
-DB_USER = DBConfig.DB_USER
-DB_PASS = DBConfig.DB_PASS
-DB_NAME = DBConfig.DB_NAME
+DB_HOST = DBConfig.host()
+DB_PORT = DBConfig.port()
+DB_USER = DBConfig.user()
+DB_PASS = DBConfig.password()
+DB_NAME = DBConfig.database()
 
 DISTRICTS_TO_ADD = [
     ("झांसी",   "thana_input_jhansi.xlsx"),
@@ -252,7 +253,7 @@ def process_one_district(cursor, conn, district_name: str, input_excel: str):
 
 def main():
     conn = mysql.connector.connect(
-        host=DB_HOST, user=DB_USER, password=DB_PASS, database=DB_NAME,
+        host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASS, database=DB_NAME,
         charset="utf8mb4", use_unicode=True
     )
     cursor = conn.cursor()
