@@ -78,19 +78,29 @@ def render_theme_toggle() -> bool:
     return bool(dark)
 
 
-def inject_global_theme(dark_mode: bool = False) -> None:
+def inject_global_theme(dark_mode: bool = False, is_logged_in: bool = True) -> None:
     """Inject the unified UP Police Executive CSS and fixed live-clock footer."""
     t = get_theme_tokens(dark_mode)
+    container_max_w = "96%" if is_logged_in else "780px"
+    container_bg = t["surface"] if is_logged_in else "transparent"
+    container_border = f"1px solid {t['border']}" if is_logged_in else "none"
+    container_top_border = f"4px solid {t['gold']}" if is_logged_in else "none"
+    container_shadow = t["shadow"] if is_logged_in else "none"
+    container_pad = "1.4rem 1.8rem 3.8rem 1.8rem" if is_logged_in else "0.5rem 1rem 3.8rem 1rem"
+
     st.markdown(
         f"""
         <style>
         /* === Base Canvas & Typography === */
-        .stApp, .main {{
+        .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{
             background-color: {t["app_bg"]} !important;
             color: {t["text_primary"]} !important;
             font-family: 'Noto Sans Devanagari', 'Noto Sans', 'Mangal', 'Segoe UI', Tahoma, sans-serif !important;
         }}
-        .main p, .main label, .main li, .main span:not([style*="color"]) {{
+        [data-testid="stMain"] p,
+        [data-testid="stMain"] label,
+        [data-testid="stMain"] li,
+        [data-testid="stMain"] span:not([style*="color"]) {{
             color: {t["text_primary"]} !important;
         }}
         h1, h2:not([style*="color"]), h3:not([style*="color"]), h4, h5, h6 {{
@@ -104,48 +114,60 @@ def inject_global_theme(dark_mode: bool = False) -> None:
         }}
         [data-testid="stHeader"], .stAppHeader {{
             background: transparent !important;
-            height: 2.5rem !important;
-            min-height: 2.5rem !important;
+            height: 2.6rem !important;
+            min-height: 2.6rem !important;
         }}
 
         /* === Main Container Card === */
         .block-container {{
-            padding: 1.4rem 1.8rem 3.5rem 1.8rem !important;
-            max-width: 97% !important;
-            margin-top: 10px !important;
-            margin-bottom: 38px !important;
-            border: 1px solid {t["border"]} !important;
-            border-top: 4px solid {t["gold"]} !important;
+            padding: {container_pad} !important;
+            max-width: {container_max_w} !important;
+            margin-top: 2.2rem !important;
+            margin-bottom: 42px !important;
+            border: {container_border} !important;
+            border-top: {container_top_border} !important;
             border-radius: 14px !important;
-            background-color: {t["surface"]} !important;
-            box-shadow: {t["shadow"]} !important;
+            background-color: {container_bg} !important;
+            box-shadow: {container_shadow} !important;
         }}
 
-        /* === Sidebar Navigation === */
+        /* === Auth Card (Login Screen) === */
+        .auth-card-wrapper {{
+            background-color: {t["surface"]};
+            border: 1px solid {t["border"]};
+            border-top: 4px solid {t["gold"]};
+            border-radius: 16px;
+            padding: 22px 26px;
+            box-shadow: {t["shadow"]};
+        }}
+
+        /* === Sidebar Navigation & Theme Toggle === */
         section[data-testid="stSidebar"] {{
-            min-width: 285px !important;
+            min-width: 280px !important;
             background-color: {t["sidebar_bg"]} !important;
             border-right: 2px solid {t["gold"]} !important;
+            padding-bottom: 44px !important;
         }}
-        section[data-testid="stSidebar"] h1,
-        section[data-testid="stSidebar"] h2,
-        section[data-testid="stSidebar"] h3,
-        section[data-testid="stSidebar"] p,
-        section[data-testid="stSidebar"] label,
-        section[data-testid="stSidebar"] span {{
+        section[data-testid="stSidebar"] * {{
+            color: {t["sidebar_text"]} !important;
+        }}
+        section[data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+        section[data-testid="stSidebar"] [data-testid="stCheckbox"] label,
+        section[data-testid="stSidebar"] [data-testid="stCheckbox"] div {{
+            background-color: transparent !important;
             color: {t["sidebar_text"]} !important;
         }}
         section[data-testid="stSidebar"] button[kind="secondary"] {{
-            background-color: rgba(255, 255, 255, 0.06) !important;
-            color: #E2E8F0 !important;
-            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            background-color: rgba(255, 255, 255, 0.08) !important;
+            color: #F1F5F9 !important;
+            border: 1px solid rgba(255, 255, 255, 0.16) !important;
             border-radius: 8px !important;
             text-align: left !important;
             font-weight: 500 !important;
             transition: all 0.18s ease !important;
         }}
         section[data-testid="stSidebar"] button[kind="secondary"]:hover {{
-            background-color: rgba(197, 155, 39, 0.18) !important;
+            background-color: rgba(197, 155, 39, 0.22) !important;
             border-color: {t["gold"]} !important;
             color: #FFFFFF !important;
         }}
@@ -163,35 +185,58 @@ def inject_global_theme(dark_mode: bool = False) -> None:
             font-weight: 800 !important;
         }}
 
-        /* === Primary & Secondary Buttons === */
-        .main .stButton > button {{
+        /* === Primary & Secondary Buttons (Main Area) === */
+        [data-testid="stMain"] .stButton > button[kind="primary"],
+        [data-testid="stMain"] .stFormSubmitButton > button {{
             background-color: {t["navy"]} !important;
             color: #FFFFFF !important;
             border: 1px solid {t["navy_light"]} !important;
             border-radius: 8px !important;
-            font-weight: 600 !important;
-            padding: 0.4rem 1.05rem !important;
+            font-weight: 700 !important;
+            padding: 0.45rem 1.1rem !important;
             font-size: 15px !important;
             transition: all 0.15s ease !important;
         }}
-        .main .stButton > button p,
-        .main .stButton > button span {{
+        [data-testid="stMain"] .stButton > button[kind="primary"] p,
+        [data-testid="stMain"] .stButton > button[kind="primary"] span,
+        [data-testid="stMain"] .stFormSubmitButton > button p,
+        [data-testid="stMain"] .stFormSubmitButton > button span {{
             color: #FFFFFF !important;
         }}
-        .main .stButton > button:hover {{
+        [data-testid="stMain"] .stButton > button[kind="primary"]:hover,
+        [data-testid="stMain"] .stFormSubmitButton > button:hover {{
             background-color: {t["navy_light"]} !important;
             border-color: {t["gold"]} !important;
             transform: translateY(-1px);
         }}
-        .main .stDownloadButton > button {{
+        [data-testid="stMain"] .stButton > button[kind="secondary"] {{
+            background-color: {t["navy"]} !important;
+            color: #FFFFFF !important;
+            border: 1px solid {t["gold"]} !important;
+            border-radius: 8px !important;
+            font-weight: 600 !important;
+            padding: 0.45rem 1.1rem !important;
+            font-size: 15px !important;
+            transition: all 0.15s ease !important;
+        }}
+        [data-testid="stMain"] .stButton > button[kind="secondary"] p,
+        [data-testid="stMain"] .stButton > button[kind="secondary"] span {{
+            color: #FFFFFF !important;
+        }}
+        [data-testid="stMain"] .stButton > button[kind="secondary"]:hover {{
+            background-color: {t["navy_light"]} !important;
+            border-color: #FDE68A !important;
+            transform: translateY(-1px);
+        }}
+        [data-testid="stMain"] .stDownloadButton > button {{
             background-color: #0D9488 !important;
             color: #FFFFFF !important;
             border: 1px solid #0F766E !important;
             border-radius: 8px !important;
             font-weight: 600 !important;
         }}
-        .main .stDownloadButton > button p,
-        .main .stDownloadButton > button span {{
+        [data-testid="stMain"] .stDownloadButton > button p,
+        [data-testid="stMain"] .stDownloadButton > button span {{
             color: #FFFFFF !important;
         }}
 
@@ -394,11 +439,12 @@ def inject_global_theme(dark_mode: bool = False) -> None:
             position: fixed;
             bottom: 0;
             left: 0;
+            right: 0;
             width: 100%;
-            height: 32px;
+            height: 34px;
             background: linear-gradient(90deg, #0B1F3A 0%, #16355E 50%, #0B1F3A 100%);
             border-top: 2px solid #C59B27;
-            z-index: 99999;
+            z-index: 1000001 !important;
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -406,7 +452,8 @@ def inject_global_theme(dark_mode: bool = False) -> None:
             font-size: 13px;
             font-weight: 600;
             color: #F8FAFC !important;
-            box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.2);
+            box-sizing: border-box;
+            box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.25);
         }}
         .up-police-footer span {{
             color: #FDE68A !important;

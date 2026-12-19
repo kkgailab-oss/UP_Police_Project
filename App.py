@@ -1697,8 +1697,9 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-_is_dark_mode = render_theme_toggle()
-inject_global_theme(dark_mode=_is_dark_mode)
+_is_logged_in_theme = bool(st.session_state.get("logged_in", False))
+_is_dark_mode = render_theme_toggle() if _is_logged_in_theme else bool(st.session_state.get("ui_dark_mode", False))
+inject_global_theme(dark_mode=_is_dark_mode, is_logged_in=_is_logged_in_theme)
 # =============================================================================
 # चरण 2: डेटाबेस कनेक्शन
 # =============================================================================
@@ -1997,8 +1998,8 @@ if "tab1_last_date" not in st.session_state:
 # चरण 5: Login
 # =============================================================================
 if not st.session_state.logged_in:
-    st.markdown("<br><br>", unsafe_allow_html=True)
-    col_c1, col_center, col_c2 = st.columns([0.5, 3, 0.5])
+    st.markdown("<style>section[data-testid='stSidebar'], [data-testid='collapsedControl'] { display: none !important; }</style>", unsafe_allow_html=True)
+    col_c1, col_center, col_c2 = st.columns([0.1, 10, 0.1])
 
     if "hq_direct_login" not in st.session_state:
         st.session_state.hq_direct_login = False
