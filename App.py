@@ -2052,6 +2052,15 @@ def check_and_initialize_database():
                 UNIQUE KEY unique_thana_pno_wo (thana_name, pno_number)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS thana_duty_points (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                thana_name VARCHAR(150) NOT NULL,
+                point_name VARCHAR(255) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY unique_thana_point (thana_name, point_name)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
         conn.commit()
         cursor.close()
         conn.close()
