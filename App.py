@@ -36,6 +36,14 @@ from auth_helpers import (
     get_ranges_for_zone as _raw_get_ranges_for_zone,
     is_range_functional as _raw_is_range_functional,
 )
+from ui_theme import (
+    render_theme_toggle,
+    inject_global_theme,
+    render_portal_header,
+    render_kpi_strip,
+    render_section_header,
+    render_status_pill,
+)
 
 # ✅ मास्टर व हायरार्की सूचियाँ कैश की गई हैं ताकि पेज व ड्रॉपडाउन तेज़ी से खुलें (UI/स्टाइल में कोई बदलाव नहीं)
 @st.cache_data(ttl=600)
@@ -282,38 +290,38 @@ def style_summary_crosstab(df, header_bg="#FFD700", header_text="#002147", cell_
 
 def render_colorful_summary_box(title_left, df_left, empty_msg_left, title_right, df_right):
     st.markdown("""
-        <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
-                    padding:10px 12px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
-                    border:2px solid #002147; border-bottom:none; text-align:center;">
+        <div style="background: linear-gradient(90deg, #0B1F3A 0%, #16355E 100%); color:#FDE68A;
+                    padding:10px 14px; border-radius:10px 10px 0 0; font-weight:700; font-size:16px;
+                    border:1px solid #C59B27; border-bottom:none; text-align:center;">
             📊 लाइव ड्यूटी सारांश डैशबोर्ड
         </div>
     """, unsafe_allow_html=True)
     box_l, box_r = st.columns(2)
     with box_l:
         st.markdown(f"""
-            <div style="background-color:#FFD700; color:#002147; padding:9px 12px;
-                        border:3px solid #002147; border-bottom:none; font-weight:bold; text-align:center;">
+            <div style="background-color:#16355E; color:#FFFFFF; padding:9px 12px;
+                        border:1px solid #CBD5E1; border-bottom:none; font-weight:700; text-align:center;">
                 🔵 {title_left}
             </div>
         """, unsafe_allow_html=True)
         if df_left is not None and not df_left.empty:
-            styled_left = style_summary_crosstab(df_left, header_bg="#5B84B1", header_text="#FFFFFF")
+            styled_left = style_summary_crosstab(df_left, header_bg="#1E3A8A", header_text="#FFFFFF")
             st.markdown(
-                f"<div style='border:2px solid #002147; padding:8px; background:#fff; overflow-x:auto;'>{styled_left.to_html()}</div>",
+                f"<div style='border:1px solid #CBD5E1; border-radius:0 0 8px 8px; padding:8px; background:#fff; overflow-x:auto;'>{styled_left.to_html()}</div>",
                 unsafe_allow_html=True
             )
         else:
             st.info(empty_msg_left)
     with box_r:
         st.markdown(f"""
-            <div style="background-color:#5CAD5C; color:#ffffff; padding:9px 12px;
-                        border:2px solid #002147; border-bottom:none; font-weight:bold; text-align:center;">
+            <div style="background-color:#0D9488; color:#FFFFFF; padding:9px 12px;
+                        border:1px solid #CBD5E1; border-bottom:none; font-weight:700; text-align:center;">
                 🟢 {title_right}
             </div>
         """, unsafe_allow_html=True)
-        styled_right = style_summary_crosstab(df_right, header_bg="#5CAD5C", header_text="#FFFFFF", cell_bg="#F2FAF2", hide_index=True)
+        styled_right = style_summary_crosstab(df_right, header_bg="#0D9488", header_text="#FFFFFF", cell_bg="#F0FDFA", hide_index=True)
         st.markdown(
-            f"<div style='border:3px solid #002147; padding:8px; background:#fff; overflow-x:auto;'>{styled_right.to_html()}</div>",
+            f"<div style='border:1px solid #CBD5E1; border-radius:0 0 8px 8px; padding:8px; background:#fff; overflow-x:auto;'>{styled_right.to_html()}</div>",
             unsafe_allow_html=True
         )
 
@@ -383,10 +391,22 @@ def render_unified_duty_summary_table(header_title, df_busy, rank_col_busy,
 
     df_unified = pd.DataFrame(rows_data)[["क्र0सं0", "कर्मी विवरण"] + ranks_final]
 
+    _tot_cnt = sum(total_by_rank.values())
+    _duty_cnt = sum(duty_by_rank.values())
+    _leave_cnt = sum(leave_by_rank.values())
+    _avail_cnt = sum(avail_by_rank.values())
+    _pct_deployed = f"{round((_duty_cnt / _tot_cnt) * 100)}%" if _tot_cnt > 0 else "0%"
+    render_kpi_strip([
+        {"label": "कुल उपलब्ध बल", "value": _tot_cnt, "sub": "पंजीकृत कर्मी", "accent": "navy"},
+        {"label": "ड्यूटी में तैनात", "value": _duty_cnt, "sub": f"तैनाती दर: {_pct_deployed}", "accent": "blue"},
+        {"label": "अवकाश पर", "value": _leave_cnt, "sub": "स्वीकृत/सक्रिय अवकाश", "accent": "amber"},
+        {"label": "शेष उपलब्ध", "value": _avail_cnt, "sub": "तैनाती हेतु तैयार", "accent": "teal"},
+    ])
+
     st.markdown(f"""
-        <div style="background: linear-gradient(90deg, #002147 0%, #004080 100%); color:#FFD700;
-                    padding:10px 12px; border-radius:8px 8px 0 0; font-weight:bold; font-size:16px;
-                    border:2px solid #002147; border-bottom:none; text-align:center;">
+        <div style="background: linear-gradient(90deg, #0B1F3A 0%, #16355E 100%); color:#FDE68A;
+                    padding:10px 14px; border-radius:10px 10px 0 0; font-weight:700; font-size:15.5px;
+                    border:1px solid #C59B27; border-bottom:none; text-align:center;">
             {header_title}
         </div>
     """, unsafe_allow_html=True)
@@ -396,10 +416,10 @@ def render_unified_duty_summary_table(header_title, df_busy, rank_col_busy,
         return
 
     styled_unified = style_summary_crosstab(
-        df_unified.set_index("क्र0सं0"), header_bg="#5B84B1", header_text="#FFFFFF"
+        df_unified.set_index("क्र0सं0"), header_bg="#16355E", header_text="#FFFFFF"
     )
     st.markdown(
-        f"<div style='border:2px solid #002147; padding:8px; background:#fff; overflow-x:auto;'>{styled_unified.to_html()}</div>",
+        f"<div style='border:1px solid #CBD5E1; border-radius:0 0 10px 10px; padding:8px; background:#fff; overflow-x:auto;'>{styled_unified.to_html()}</div>",
         unsafe_allow_html=True
     )
 
@@ -967,9 +987,9 @@ def render_live_list_with_excel(df_show, category_label, category_code, scope_la
         _css_key = _re_live_dl.sub(r'[^A-Za-z0-9_-]', '-', str(key))
         st.markdown(
             f"""<style>
-            .st-key-{_css_key} button {{ background-color: #FFEB3B !important; border: 2px solid #E91E63 !important; border-radius: 8px !important; }}
-            .st-key-{_css_key} button * {{ color: #C2185B !important; font-weight: 800 !important; }}
-            .st-key-{_css_key} button:hover {{ background-color: #FFF59D !important; border-color: #AD1457 !important; }}
+            .st-key-{_css_key} button {{ background-color: #0D9488 !important; border: 1px solid #0F766E !important; border-radius: 8px !important; }}
+            .st-key-{_css_key} button * {{ color: #FFFFFF !important; font-weight: 700 !important; }}
+            .st-key-{_css_key} button:hover {{ background-color: #0F766E !important; border-color: #C59B27 !important; }}
             </style>""",
             unsafe_allow_html=True
         )
@@ -1268,7 +1288,7 @@ def render_hierarchy_hq_style_tracker(scope_label, thana_list, key_prefix):
     _sum_key = f"{key_prefix}_summary_date_fixed_{hq_summary_view_date.isoformat()}"
     st.markdown(
         f"""<style>
-        .st-key-{_sum_key} [data-testid="stWidgetLabel"] p {{ display: inline-block; background-color: #FFEB3B !important; color: #C2185B !important; font-weight: 800 !important; opacity: 1 !important; border-radius: 6px; padding: 2px 10px; }}
+        .st-key-{_sum_key} [data-testid="stWidgetLabel"] p {{ display: inline-block; background-color: #FEF3C7 !important; color: #0B1F3A !important; border: 1px solid #C59B27; font-weight: 700 !important; opacity: 1 !important; border-radius: 6px; padding: 2px 10px; }}
         </style>""",
         unsafe_allow_html=True
     )
@@ -1458,53 +1478,9 @@ def render_sidebar_nav(nav_key, options, title="📂 मेनू", skip_heading
             st.session_state[nav_key] = opt_key
             st.rerun()
 
-    st.markdown("""
-        <style>
-        section[data-testid="stSidebar"] button[kind="primary"] {
-            background-color: #FFF3B0 !important;
-            color: #000000 !important;
-            border: 2px solid #FFD700 !important;
-            font-weight: bold !important;
-        }
-        section[data-testid="stSidebar"] button[kind="primary"]:hover {
-            background-color: #FFE580 !important;
-            color: #000000 !important;
-        }
-        </style>
-    """, unsafe_allow_html=True)
-
     if st.session_state[nav_key] not in (skip_heading_for or []):
-        st.markdown(
-            f"<h3 style='color:#002147; border-left:6px solid #FFD700; padding-left:12px; margin-top:0;'>"
-            f"{labels_map[st.session_state[nav_key]]}</h3>",
-            unsafe_allow_html=True
-        )
+        render_section_header(labels_map[st.session_state[nav_key]])
         st.markdown("<hr style='margin-top:0;'>", unsafe_allow_html=True)
-
-    # ✅ नई सुविधा: "साप्ताहिक अवकाश" वाले नेव-बटन को हमेशा गुलाबी रंग में अलग दिखाना,
-    # चाहे वह सक्रिय (चयनित) हो या न हो — ताकि इस पर ध्यान आसानी से जाए।
-    components.html("""
-        <script>
-        (function() {
-            function pinkify() {
-                try {
-                    var pDoc = window.parent.document;
-                    var btns = pDoc.querySelectorAll('section[data-testid="stSidebar"] button');
-                    btns.forEach(function(b) {
-                        if (b.innerText && b.innerText.indexOf('साप्ताहिक अवकाश') !== -1) {
-                            b.style.setProperty('background-color', '#FF4FA3', 'important');
-                            b.style.setProperty('color', '#ffffff', 'important');
-                            b.style.setProperty('border', '2px solid #C2186B', 'important');
-                            b.style.setProperty('font-weight', 'bold', 'important');
-                        }
-                    });
-                } catch (e) {}
-            }
-            pinkify();
-            setInterval(pinkify, 800);
-        })();
-        </script>
-    """, height=0)
 
     return st.session_state[nav_key]
 
@@ -1720,207 +1696,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
- 
-st.markdown("""
-    <style>
-    .stApp, .main {
-        background-color: #eaddca !important;
-        font-family: 'Noto Sans', 'Mangal', 'Segoe UI', Tahoma, sans-serif !important;
-    }
-    .main p, .main label, .main span:not([style*="color"]) {
-        color: #000000 !important;
-    }
-    /* ✅ FIX: .stAppHeader को कभी display:none मत करें — इसी के अंदर साइडबार का
-    "<<"/">>" कोलैप्स/एक्सपैंड तीर बटन होता है। सिर्फ MainMenu व footer छिपाएँगे। */
-    #MainMenu, footer {
-        visibility: hidden !important;
-        display: none !important;
-    }
-    [data-testid="stHeader"], .stAppHeader {
-        background: transparent !important;
-        height: 2.5rem !important;
-        min-height: 2.5rem !important;
-    }
-    /* ✅ साइडबार की चौड़ाई तय — कोई transform/display/visibility जबरदस्ती नहीं,
-    ताकि तीर से खुलना/बंद होना Streamlit के अपने तरीके से सामान्य रूप से चले। */
-    section[data-testid="stSidebar"] {
-        min-width: 280px;
-    }
-    /* ✅ नई सुविधा: हर पेज (लॉगिन पेज सहित तथा लॉगिन के बाद के सभी पेज) के मुख्य
-    कंटेंट-क्षेत्र के चारों ओर एक हल्का, सुरुचिपूर्ण (elegant) बॉर्डर — ताकि पेज
-    "बोरिंग/खाली" न दिखें। .block-container Streamlit के हर पेज का मुख्य रैपर
-    होता है, इसलिए यहाँ एक जगह बदलाव करने से पूरे पोर्टल में अपने-आप लागू हो
-    जाएगा — किसी अलग पेज या टैब में अलग से कुछ नहीं करना पड़ेगा। */
-    .block-container {
-        padding-top: 1.5rem !important;
-        padding-bottom: 2rem !important;
-        max-width: 96% !important;
-        margin-top: 12px !important;
-        margin-bottom: 12px !important;
-        border: 2px solid #002147 !important;
-        border-radius: 14px !important;
-        background-color: #f7f2e7 !important;
-        box-shadow: 0 3px 10px rgba(0,33,71,0.15) !important;
-        padding-left: 1.8rem !important;
-        padding-right: 1.8rem !important;
-    }
-    h1, h2:not([style*="color"]), h3, h4, h5, h6 {
-        color: #000000 !important;
-        font-weight: bold !important;
-    }
-    .stButton>button {
-        background-color: #002147 !important;
-        color: #ffffff !important;
-        border: 1px solid #002147 !important;
-        border-radius: 6px !important;
-        font-weight: bold !important;
-        padding: 0.3rem 1rem !important;
-        font-size: 16px !important;
-    }
-    .stButton>button:hover {
-        background-color: #00152e !important;
-        color: #ffffff !important;
-    }
-    .stTextInput input, .stSelectbox div, .stDateInput input, .stMultiSelect div {
-        border: 1px solid #cccccc !important;
-        background-color: #f0f2f6 !important;
-        color: #000000 !important;
-        border-radius: 6px !important;
-    }
-    [data-testid="stDataFrame"], [data-testid="stTable"], .stDataFrame {
-        background-color: #ffffff !important;
-        border: 2px solid #002147 !important;
-        border-radius: 8px !important;
-    }
-    .metric-card {
-        background-color: #ffffff !important;
-        border: 2px solid #002147 !important;
-        border-left: 6px solid #002147 !important;
-        border-radius: 8px;
-        padding: 15px;
-        text-align: center;
-        margin-bottom: 10px;
-    }
-    /* ✅ FIX: available counter style */
-    .available-counter {
-        background: linear-gradient(135deg, #002147 0%, #004080 100%);
-        color: #ffffff !important;
-        border-radius: 10px;
-        padding: 14px 18px;
-        margin: 10px 0 14px 0;
-        font-size: 17px;
-        font-weight: bold;
-        text-align: center;
-        border: 2px solid #001030;
-        box-shadow: 0 2px 8px rgba(0,33,71,0.15);
-    }
-    .available-counter span {
-        color: #FFD700 !important;
-        font-size: 22px;
-    }
-    .stTabs [data-baseweb="tab-list"] {
-        background-color: transparent !important;
-        border-bottom: 2px solid #000000 !important;
-        padding: 2px;
-    }
-    .stTabs [data-baseweb="tab-list"] button {
-        color: #555555 !important;
-        font-size: 15px !important;
-        font-weight: bold !important;
-    }
-    .stTabs [data-baseweb="tab-list"] button[aria-selected="true"] {
-        color: #000000 !important;
-        border-bottom: 3px solid #ff4b4b !important;
-    }
-    [data-testid="stForm"] {
-        background-color: #fcfdfe !important;
-        border: 2px solid #002147 !important;
-    }
-    /* ✅ नई सुविधा: हर पेज पर दो सेक्शन/लाइन के बीच जो बड़ा खाली स्पेस अपने-आप आ
-    जाता है (Streamlit का डिफ़ॉल्ट vertical gap), उसे कॉम्पैक्ट करना — ताकि पेज
-    ज़्यादा भरा-भरा व साफ़ दिखे, बीच में बेवजह खाली जगह न दिखे। यह भी एक ही जगह
-    से पूरे पोर्टल (हर टैब, हर पेज) पर अपने-आप लागू होगा। */
-    div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"] {
-        margin-bottom: 0.35rem !important;
-    }
-    div[data-testid="stVerticalBlockBorderWrapper"] {
-        gap: 0.35rem !important;
-    }
-    hr {
-        margin-top: 0.5rem !important;
-        margin-bottom: 0.5rem !important;
-    }
-    div[data-testid="stMarkdownContainer"] p {
-        margin-bottom: 0.3rem !important;
-    }
-    div[data-testid="stVerticalBlock"] {
-        gap: 0.5rem !important;
-    }
-    /* ✅ नई सुविधा: सिर्फ "मैनुअल ड्यूटी / अवकाश फीडिंग" टैब को रंग — मार्कर के ठीक
-    बाद वाले stTabs पर ही असर, बाकी पोर्टल के किसी भी st.tabs() पर कोई असर नहीं। */
-    div[data-testid="stElementContainer"]:has(> div.th-cat-tabs-marker) + div[data-testid="stElementContainer"]
-        div[data-baseweb="tab-list"] button:nth-child(1),
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(div.th-cat-tabs-marker) + div
-        div[data-baseweb="tab-list"] button:nth-child(1) {
-        color: #0B6E1E !important;
-        font-weight: 800 !important;
-    }
-    div[data-testid="stElementContainer"]:has(> div.th-cat-tabs-marker) + div[data-testid="stElementContainer"]
-        div[data-baseweb="tab-list"] button:nth-child(1) * ,
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(div.th-cat-tabs-marker) + div
-        div[data-baseweb="tab-list"] button:nth-child(1) * {
-        color: #0B6E1E !important;
-        font-weight: 800 !important;
-        font-size: 1.05rem !important;
-    }
-    div[data-testid="stElementContainer"]:has(> div.th-cat-tabs-marker) + div[data-testid="stElementContainer"]
-        div[data-baseweb="tab-list"] button:nth-child(2) * ,
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(div.th-cat-tabs-marker) + div
-        div[data-baseweb="tab-list"] button:nth-child(2) * {
-        color: #D6006D !important;
-        font-weight: 800 !important;
-        font-size: 1.05rem !important;
-    }
-        </style></style>
-    <div style="position:fixed; bottom:0; left:0; width:100%; background-color:#002147;
-                padding:6px 0; z-index:99999; border-top:2px solid #FFD700;
-                box-shadow:0 -2px 8px rgba(0,0,0,0.25); overflow:hidden;">
-        <marquee behavior="scroll" direction="left" scrollamount="6"
-                  style="color:#FFD700; font-weight:bold; font-size:14px;
-                         font-family:'Noto Sans','Mangal','Segoe UI',Tahoma,sans-serif;">
-            📅 <span id="live-clock-date">...</span> &nbsp;|&nbsp; ⏰ <span id="live-clock-time">00:00:00</span>
-            &nbsp;&nbsp;&nbsp;&nbsp; 🚓 झांसी पुलिस, उत्तर प्रदेश 🚓
-        </marquee>
-    </div>
-    """, unsafe_allow_html=True)
 
-components.html("""
-    <script>
-        (function() {
-            var hindiDays = ['रविवार','सोमवार','मंगलवार','बुधवार','गुरुवार','शुक्रवार','शनिवार'];
-            function padZ(n) { return n < 10 ? '0' + n : '' + n; }
-            function tick() {
-                try {
-                    var now  = new Date();
-                    var dd   = padZ(now.getDate());
-                    var mm   = padZ(now.getMonth() + 1);
-                    var yyyy = now.getFullYear();
-                    var day  = hindiDays[now.getDay()];
-                    var hh   = padZ(now.getHours());
-                    var mi   = padZ(now.getMinutes());
-                    var ss   = padZ(now.getSeconds());
-                    var pDoc = window.parent.document;
-                    var dateEl = pDoc.getElementById('live-clock-date');
-                    var timeEl = pDoc.getElementById('live-clock-time');
-                    if (dateEl) dateEl.textContent = dd + '-' + mm + '-' + yyyy + ' | ' + day;
-                    if (timeEl) timeEl.textContent = hh + ':' + mi + ':' + ss;
-                } catch (e) {}
-            }
-            tick();
-            setInterval(tick, 1000);
-        })();
-    </script>
-""", height=0)
+_is_dark_mode = render_theme_toggle()
+inject_global_theme(dark_mode=_is_dark_mode)
 # =============================================================================
 # चरण 2: डेटाबेस कनेक्शन
 # =============================================================================
@@ -2124,34 +1902,6 @@ def fix_pno_float_format():
 check_and_initialize_database()
 fix_pno_float_format()
 fix_designation_whitespace()
-    
-# ✅ FIX 2: DB में पुराने "231091828.0" PNO को एक बार fix करें
-def fix_pno_float_format():
-    conn = get_db_connection()
-    if conn is None:
-        return
-    try:
-        cursor = conn.cursor()
-        cursor.execute("SET NAMES utf8mb4;")
-        cursor.execute("""
-            UPDATE duty_allocations
-            SET pno_number = REGEXP_REPLACE(pno_number, '\\.0$', '')
-            WHERE pno_number REGEXP '\\.0$'
-        """)
-        cursor.execute("""
-            UPDATE employees
-            SET pno_number = REGEXP_REPLACE(pno_number, '\\.0$', '')
-            WHERE pno_number REGEXP '\\.0$'
-        """)
-        conn.commit()
-        cursor.close()
-        conn.close()
-    except Exception:
-        if conn and conn.is_connected():
-            conn.close()
- 
-check_and_initialize_database()
-fix_pno_float_format()
  
 # =============================================================================
 # चरण 3: मास्टर डेटा सूचियाँ
@@ -2258,8 +2008,19 @@ if not st.session_state.logged_in:
         st.session_state.hierarchy_direct_login = False
 
     with col_center:
-        st.markdown("<h1 style='color:#002147; margin-bottom:5px; text-align:center; font-size: 32px;'>🚨 झांसी पुलिस, उत्तर प्रदेश</h1>", unsafe_allow_html=True)
-        st.markdown("<h3 style='margin-top:0; color:#000000; text-align:center; margin-bottom:30px; font-size: 18px;'>दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग वेब पोर्टल (झांसी परिक्षेत्र)</h3>", unsafe_allow_html=True)
+        st.markdown(
+            """
+            <div class="portal-header-banner" style="justify-content:center; text-align:center; margin-bottom:18px; padding:20px 24px;">
+                <div>
+                    <div class="portal-header-title" style="font-size:28px;">🚨 झांसी पुलिस, उत्तर प्रदेश</div>
+                    <div class="portal-header-sub" style="font-size:15px; margin-top:4px;">
+                        दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग वेब पोर्टल (झांसी परिक्षेत्र)
+                    </div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
         with st.container(border=True):
             # =====================================================================
@@ -2463,18 +2224,30 @@ else:
         # शब्द नहीं आएगा। नीचे मार्की (स्क्रॉलिंग पट्टी) जान-बूझकर नहीं बदली गई।
         if st.session_state.user_role == "hq_master":
             portal_header_text = "🚓 झांसी पुलिस, उत्तर प्रदेश — ड्यूटी पोर्टल"
+            _role_badge = "ADMIN / HQ MASTER"
+            _scope_sub = "जनपद स्तरीय कमाण्ड एवं नियंत्रण कक्ष"
         elif st.session_state.get("hierarchy_role") in ("district_hq", "range_hq", "zone_hq"):
-            portal_header_text = f"🚓{st.session_state.hierarchy_scope_name} पुलिस ड्यूटी पोर्टल"
+            portal_header_text = f"🚓 {st.session_state.hierarchy_scope_name} पुलिस ड्यूटी पोर्टल"
+            _role_badge = {
+                "district_hq": "DISTRICT HQ • VIEW ONLY",
+                "range_hq": "RANGE HQ • VIEW ONLY",
+                "zone_hq": "ZONE HQ • VIEW ONLY",
+            }.get(st.session_state.get("hierarchy_role"), "HIERARCHY HQ")
+            _scope_sub = "एकीकृत पर्यवेक्षण एवं मॉनिटरिंग डैशबोर्ड"
         elif st.session_state.user_role in CIRCLE_MAPPING:
-            portal_header_text = f"🚓{CIRCLE_MAPPING.get(st.session_state.user_role, '')} पुलिस ड्यूटी पोर्टल"
+            portal_header_text = f"🚓 {CIRCLE_MAPPING.get(st.session_state.user_role, '')} पुलिस ड्यूटी पोर्टल"
+            _role_badge = "CIRCLE OFFICE (CO)"
+            _scope_sub = "सर्किल स्तरीय ड्यूटी ऑडिट एवं पर्यवेक्षण"
         else:
             _header_district = st.session_state.get("assigned_district_from_db") or "झांसी"
             _header_thana = (
                 st.session_state.get("assigned_thana_from_db")
                 or THANA_MAPPING.get(st.session_state.user_role, "")
             )
-            portal_header_text = f"🚓{_header_district} पुलिस — {_header_thana}"
-        st.markdown(f"### <span style='color:#002147;'>{portal_header_text}</span>", unsafe_allow_html=True)
+            portal_header_text = f"🚓 {_header_district} पुलिस — {_header_thana}"
+            _role_badge = "THANA PORTAL"
+            _scope_sub = f"थाना {_header_thana} • दैनिक ड्यूटी प्रबंधन"
+        render_portal_header(portal_header_text, _role_badge, _scope_sub)
     with col_refresh_panel:
         # ✅ नई सुविधा: बिना लॉगआउट किए तुरंत ताज़ा डेटा — चूंकि कहीं भी caching
         # (st.cache_data) इस्तेमाल नहीं है, इसलिए सिर्फ rerun करने से हर जगह
@@ -2541,7 +2314,7 @@ else:
             _hq_sum_key = f"hq_summary_view_date_fixed_{hq_summary_view_date.isoformat()}"
             st.markdown(
                 f"""<style>
-                .st-key-{_hq_sum_key} [data-testid="stWidgetLabel"] p {{ display: inline-block; background-color: #FFEB3B !important; color: #C2185B !important; font-weight: 800 !important; opacity: 1 !important; border-radius: 6px; padding: 2px 10px; }}
+                .st-key-{_hq_sum_key} [data-testid="stWidgetLabel"] p {{ display: inline-block; background-color: #FEF3C7 !important; color: #0B1F3A !important; border: 1px solid #C59B27; font-weight: 700 !important; opacity: 1 !important; border-radius: 6px; padding: 2px 10px; }}
                 </style>""",
                 unsafe_allow_html=True
             )
@@ -3431,9 +3204,9 @@ else:
                     conn_hq_wo.close()
 
                     st.markdown(f"""
-                        <div style="background: linear-gradient(90deg, #C2186B 0%, #FF4FA3 100%); color:#fff;
-                                    padding:10px 16px; border-radius:8px; font-weight:bold; font-size:16px;
-                                    text-align:center; margin-bottom:10px;">
+                        <div style="background: linear-gradient(90deg, #5B21B6 0%, #7C3AED 100%); color:#FFFFFF;
+                                    padding:10px 16px; border-radius:10px; font-weight:700; font-size:16px;
+                                    border-left:5px solid #C59B27; text-align:center; margin-bottom:10px;">
                             🗓️ दिनांक {hq_wo_view_date.strftime('%d-%m-%Y')} को साप्ताहिक अवकाश (कुल: {len(df_hq_wo_today)})
                         </div>
                     """, unsafe_allow_html=True)
@@ -3667,8 +3440,18 @@ else:
             "range_hq": "🧭 परिक्षेत्र कार्यालय (व्यू-ओनली)",
             "zone_hq": "🌐 जोन कार्यालय (व्यू-ओनली)"
         }[h_role]
-        st.markdown(f"<h2 style='color:#002147; margin-top:0;'>{h_role_label} — {h_scope_name}</h2>", unsafe_allow_html=True)
+        st.markdown(f"<h2 style='color:#0B1F3A; margin-top:0;'>{h_role_label} — {h_scope_name}</h2>", unsafe_allow_html=True)
         st.info("ℹ️ यह सिर्फ देखने (व्यू-ओनली) के लिए है — यहाँ से कोई ड्यूटी लगाई/बदली/डिलीट नहीं की जा सकती।")
+
+        hier_nav_options = [
+            ("h_tab1", "📊 लाइव ड्यूटी ट्रैकर"),
+            ("h_tab2", "👮 कर्मी मास्टर खोज"),
+            ("h_tab3", "📅 रिपोर्ट"),
+            ("h_tab4", "🗓️ साप्ताहिक अवकाश"),
+        ]
+        hier_selected_nav = render_sidebar_nav(
+            "hier_nav_key", hier_nav_options, title=f"📂 {h_scope_name}"
+        )
 
         if h_role == "district_hq":
             scope_thana_list = get_thanas_for_district_hq(h_scope_name)
@@ -3711,25 +3494,20 @@ else:
         if not scope_thana_list_filtered:
             st.warning("⚠️ इस दायरे/चयन में अभी कोई थाना नहीं मिला।")
         else:
-            st.markdown(f"""
-                <div class="available-counter">
-                    📊 इस चयन में कुल थाने: <span>{len(scope_thana_list_filtered)}</span>
-                </div>
-            """, unsafe_allow_html=True)
-
-            hier_tab1, hier_tab2, hier_tab3, hier_tab4 = st.tabs([
-                "📊 लाइव ड्यूटी ट्रैकर", "👮 कर्मी मास्टर खोज", "📅 रिपोर्ट", "🗓️ साप्ताहिक अवकाश"
+            render_kpi_strip([
+                {"label": "चयनित दायरे में कुल थाने", "value": len(scope_thana_list_filtered), "sub": h_scope_name, "accent": "navy"},
+                {"label": "भूमिका स्तर", "value": h_role.replace("_hq", "").upper(), "sub": "व्यू-ओनली पर्यवेक्षण", "accent": "gold"},
             ])
 
-                        # ---- टैब 1: लाइव ड्यूटी ट्रैकर (थाना-स्तर जैसा विस्तृत, सब-टैब सहित) ----
-            with hier_tab1:
+            # ---- टैब 1: लाइव ड्यूटी ट्रैकर (थाना-स्तर जैसा विस्तृत, सब-टैब सहित) ----
+            if hier_selected_nav == "h_tab1":
                 render_hierarchy_hq_style_tracker(
                     scope_label=h_scope_name, thana_list=scope_thana_list_filtered,
                     key_prefix=f"hier_tab1_{h_role}"
                 )
 
-                        # ---- टैब 2: कर्मी मास्टर खोज (सम्पूर्ण जोन के समस्त जनपद/थानों में — दायरे से सीमित नहीं) ----
-            with hier_tab2:
+            # ---- टैब 2: कर्मी मास्टर खोज (सम्पूर्ण जोन के समस्त जनपद/थानों में — दायरे से सीमित नहीं) ----
+            elif hier_selected_nav == "h_tab2":
                 st.caption("ℹ️ यह खोज जोन के सभी जनपदों/थानों में होती है — चाहे आप जनपद, परिक्षेत्र या जोन किसी भी स्तर से लॉगिन हों।")
                 hs_c1, hs_c2 = st.columns(2)
                 with hs_c1:
@@ -3775,7 +3553,7 @@ else:
                                     conn_hs.close()
 
             # ---- टैब 3: रिपोर्ट (दिनांक रेंज) ----
-            with hier_tab3:
+            elif hier_selected_nav == "h_tab3":
                 hr_c1, hr_c2, hr_c3 = st.columns(3)
                 with hr_c1:
                     hr_from = st.date_input("तिथि (From)", date.today(), key="hier_tab3_from")
@@ -3834,7 +3612,7 @@ else:
                     )
 
             # ---- टैब 4: साप्ताहिक अवकाश ----
-            with hier_tab4:
+            elif hier_selected_nav == "h_tab4":
                 hw_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="hier_tab4_date")
                 conn_hw = get_db_connection()
                 if conn_hw is not None:
@@ -3874,355 +3652,469 @@ else:
     elif st.session_state.user_role in CIRCLE_MAPPING:
         assigned_circle = CIRCLE_MAPPING.get(st.session_state.user_role, "अज्ञात सर्किल")
         circle_thana_list = CIRCLE_THANA_MAP.get(assigned_circle, [])
-        st.markdown(f"<h2 style='color:#002147; margin-top:0;'>🧭 सर्किल कार्यालय - {assigned_circle}</h2>", unsafe_allow_html=True)
+        st.markdown(f"<h2 style='color:#0B1F3A; margin-top:0;'>🧭 सर्किल कार्यालय - {assigned_circle}</h2>", unsafe_allow_html=True)
         st.caption(f"इस सर्किल के अंतर्गत थाने: {', '.join(circle_thana_list) if circle_thana_list else 'कोई थाना मैप नहीं है'}")
 
-        cc1, cc2, cc3 = st.columns(3)
-        with cc1:
-            circle_track_date = st.date_input("ऑडिट दिनांक", date.today(), key="circle_track_date_v1")
-        with cc2:
-            circle_track_thana = st.selectbox("थाना फ़िल्टर", ["सर्किल के सभी थाने"] + circle_thana_list, key="circle_track_thana_v1")
-        with cc3:
-            circle_track_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="circle_track_duty_v1")
+        circle_nav_options = [
+            ("c_tab1", "📊 लाइव सर्किल ड्यूटी ऑडिट"),
+            ("c_tab2", "👮 सर्किल कर्मी मास्टर खोज"),
+            ("c_tab3", "📅 सर्किल रिपोर्ट (Excel)"),
+            ("c_tab4", "🗓️ साप्ताहिक अवकाश"),
+        ]
+        circle_selected_nav = render_sidebar_nav(
+            "circle_nav_key", circle_nav_options, title=f"📂 सर्किल - {assigned_circle}"
+        )
+        render_kpi_strip([
+            {"label": "सर्किल में कुल थाने", "value": len(circle_thana_list), "sub": assigned_circle, "accent": "navy"},
+            {"label": "भूमिका स्तर", "value": "CIRCLE (CO)", "sub": "सर्किल ऑडिट एवं पर्यवेक्षण", "accent": "gold"},
+        ])
 
-        # ✅ नई सुविधा: सर्किल का आज का ड्यूटी सारांश — ड्यूटी में लगे कर्मी + शेष बचे कर्मी (साथ-साथ)
-        # (ऊपर चुने गए थाना फ़िल्टर के अनुसार — "सर्किल के सभी थाने" या कोई एक थाना)
-        circle_summary_view_date = st.date_input("📅 सारांश हेतु दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="circle_summary_view_date")
-
-        df_c_all = pd.DataFrame()
-        df_c_rem_available = pd.DataFrame()
-        df_c_crosstab = None
-        df_c_remaining_summary = pd.DataFrame([{'क्र0सं0': 1, 'कुल शेष कर्मी': 0}])
-        try:
-            summary_thana_list_circle = circle_thana_list if circle_track_thana == "सर्किल के सभी थाने" else [circle_track_thana]
-            if summary_thana_list_circle:
-                conn_c_summary = get_db_connection()
-                if conn_c_summary is not None:
-                    cursor_c_summary = conn_c_summary.cursor()
-                    cursor_c_summary.execute("SET NAMES utf8mb4;")
-                    format_strings_cs = ','.join(['%s'] * len(summary_thana_list_circle))
-                    cursor_c_summary.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
-                    c_summary_custom_pts = set([r[0] for r in cursor_c_summary.fetchall()])
-
-                    cursor_c_summary.execute(
-                        f"SELECT pno_number, emp_name, designation, Thana FROM employees WHERE Thana IN ({format_strings_cs})",
-                        summary_thana_list_circle
-                    )
-                    df_c_rem_emp = pd.DataFrame(
-                        cursor_c_summary.fetchall(), columns=['pno_number', 'emp_name', 'designation', 'Thana']
-                    )
-                    df_c_rem_emp['pno_clean'] = df_c_rem_emp['pno_number'].apply(norm_pno)
-
-                    # ✅ FIX: पहले सर्किल-स्तर पर अपना अलग, पुराना inline busy-check लॉजिक
-                    # था (थाना/HQ से मेल न खाने वाला) — अब पूरे पोर्टल जैसे ही साझा
-                    # get_busy_employee_map() फंक्शन से — हर स्तर पर बिल्कुल एक जैसा,
-                    # सुसंगत (consistent) नतीजा मिलेगा।
-                    c_busy_pnos_rem, c_busy_details_rem, _ = get_busy_employee_map(
-                        summary_thana_list_circle, circle_summary_view_date, conn=conn_c_summary
-                    )
-                    conn_c_summary.close()
-
-                    df_c_all = df_c_rem_emp[df_c_rem_emp['pno_clean'].isin(c_busy_pnos_rem)].copy()
-                    df_c_all['duty_details'] = df_c_all['pno_clean'].map(c_busy_details_rem)
-                    df_c_all = df_c_all.rename(columns={'designation': 'rank_name', 'Thana': 'thana'})[
-                        ['emp_name', 'pno_number', 'rank_name', 'duty_details', 'thana']
-                    ]
-
-                    df_c_rem_available = df_c_rem_emp[~df_c_rem_emp['pno_clean'].isin(c_busy_pnos_rem)]
-                    if not df_c_rem_available.empty:
-                        c_rem_row = {'क्र0सं0': 1}
-                        c_rem_row.update(df_c_rem_available['designation'].value_counts().to_dict())
-                        c_rem_row['कुल शेष कर्मी'] = df_c_rem_available.shape[0]
-                        df_c_remaining_summary = pd.DataFrame([c_rem_row])
-
-                    summary_label_circle = "सर्किल के समस्त थानों का" if circle_track_thana == "सर्किल के सभी थाने" else f"{circle_track_thana} का"
-                    if not df_c_all.empty:
-                        c_summary_keywords = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
-                        df_c_all['श्रेणी'] = df_c_all['duty_details'].apply(
-                            lambda x: categorize_duty_detail(x, c_summary_custom_pts, c_summary_keywords)
-                        )
-                        df_c_crosstab = pd.crosstab(
-                            df_c_all['श्रेणी'], df_c_all['rank_name'],
-                            margins=True, margins_name='कुल'
-                        )
-
-                    render_unified_duty_summary_table(
-                        header_title=f"📊 {assigned_circle} — ड्यूटी सारांश दिनांक {circle_summary_view_date.strftime('%d-%m-%Y')}",
-                        df_busy=df_c_all, rank_col_busy='rank_name',
-                        df_all_emp=df_c_rem_emp, rank_col_emp='designation',
-                        df_available_emp=df_c_rem_available, rank_col_avail='designation'
-                    )
-        except Exception:
-            pass
-
-        # ✅ नई सुविधा: पदवार नाम-सूची (ड्रॉपडाउन से) + Excel डाउनलोड
-        st.markdown("#### 🔍 पदवार कर्मी-नाम विवरण")
-        c_drill_col1, c_drill_col2 = st.columns(2)
-        with c_drill_col1:
-            st.markdown("**🔵 ड्यूटी में लगे कर्मी — पद चुनें**")
-            c_busy_ranks = sorted(df_c_all['rank_name'].unique().tolist()) if not df_c_all.empty else []
-            if c_busy_ranks:
-                c_selected_busy_rank = st.selectbox(
-                    "पद", ["-- पद चुनें --"] + c_busy_ranks, key="circle_summary_busy_rank_select"
-                )
-                if c_selected_busy_rank != "-- पद चुनें --":
-                    df_names_busy_c = df_c_all[df_c_all['rank_name'] == c_selected_busy_rank][['emp_name', 'thana']].reset_index(drop=True)
-                    df_names_busy_c.columns = ['नाम', 'थाना']
-                    df_names_busy_c.insert(0, 'क्रम सं.', range(1, len(df_names_busy_c) + 1))
-                    st.success(f"✅ कुल {len(df_names_busy_c)} कर्मी:")
-                    st.dataframe(df_names_busy_c, hide_index=True, use_container_width=True)
-            else:
-                st.caption("इस दिनांक को कोई ड्यूटी दर्ज नहीं है।")
-        with c_drill_col2:
-            st.markdown("**🟢 शेष/उपलब्ध कर्मी — पद चुनें**")
-            c_avail_ranks = sorted(df_c_rem_available['designation'].unique().tolist()) if not df_c_rem_available.empty else []
-            if c_avail_ranks:
-                c_selected_avail_rank = st.selectbox(
-                    "पद", ["-- पद चुनें --"] + c_avail_ranks, key="circle_summary_avail_rank_select"
-                )
-                if c_selected_avail_rank != "-- पद चुनें --":
-                    df_avail_display_c = df_c_rem_available[
-                        df_c_rem_available['designation'] == c_selected_avail_rank
-                    ][['emp_name', 'pno_clean']].reset_index(drop=True)
-                    df_avail_display_c.columns = ['नाम', 'PNO']
-                    df_avail_display_c.insert(0, 'क्रम सं.', range(1, len(df_avail_display_c) + 1))
-                    st.success(f"✅ कुल {len(df_avail_display_c)} कर्मी:")
-                    st.dataframe(df_avail_display_c, hide_index=True, use_container_width=True)
-            else:
-                st.caption("इस दिनांक को कोई कर्मी शेष नहीं है।")
-
-        # ✅ नई सुविधा: समरी Excel डाउनलोड
-        try:
-            import io as _io_c_summary
-            c_summary_excel_buf = _io_c_summary.BytesIO()
-            with pd.ExcelWriter(c_summary_excel_buf, engine='openpyxl') as writer:
-                if df_c_crosstab is not None:
-                    df_c_crosstab.to_excel(writer, sheet_name='ड्यूटी में लगे (पदवार)')
-                df_c_remaining_summary.to_excel(writer, sheet_name='शेष उपलब्ध (पदवार)', index=False)
-            c_summary_excel_buf.seek(0)
-            st.download_button(
-                label="⬇️ समरी Excel में डाउनलोड करें",
-                data=c_summary_excel_buf,
-                file_name=f"duty_summary_{assigned_circle}_{circle_summary_view_date.strftime('%Y%m%d')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-                key="circle_summary_download_btn"
-            )
-        except Exception:
-            pass
-
-        st.markdown("---")
-        if st.button("🔍 **लाइव ड्यूटी चेक करें**", type="primary", use_container_width=True, key="circle_refresh_btn_v1"):
-            if not circle_thana_list:
-                st.info("💡 इस सर्किल में कोई थाना मैप नहीं है।")
-            else:
-                conn_c = get_db_connection()
-                if conn_c is not None:
-                    try:
-                        cursor_c = conn_c.cursor()
-                        cursor_c.execute("SET NAMES utf8mb4;")
-
-                        target_thana_filter_list = circle_thana_list if circle_track_thana == "सर्किल के सभी थाने" else [circle_track_thana]
-                        format_strings_c = ','.join(['%s'] * len(target_thana_filter_list))
-
-                        q_alloc_c = f"""
-                            SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
-                                   emp_name AS 'कर्मचारी का नाम', rank_name AS 'पदनाम',
-                                   thana AS 'थाना/शाखा', duty_details AS 'आवंटित ड्यूटी विवरण',
-                                   leave_from AS 'अवकाश प्रारम्भ', leave_to AS 'अवकाश समाप्ति'
-                            FROM duty_allocations
-                            WHERE duty_date = %s AND thana IN ({format_strings_c})
-                        """
-                        alloc_params_c = [circle_track_date] + target_thana_filter_list
-                        if circle_track_duty != "सभी ड्यूटियाँ":
-                            q_alloc_c += " AND duty_details LIKE %s"
-                            alloc_params_c.append(f"%{circle_track_duty}%")
-
-                        df_live_duty_c = pd.read_sql(q_alloc_c, conn_c, params=alloc_params_c)
-                        if 'PNO नंबर' in df_live_duty_c.columns:
-                            df_live_duty_c['PNO नंबर'] = df_live_duty_c['PNO नंबर'].fillna(0).astype('Int64').astype(str).replace('<NA>', '').replace('0', '')
-
-                        thana_custom_sets_c = set()
+        if circle_selected_nav == "c_tab2":
+            render_section_header("👮 सर्किल कर्मी मास्टर खोज", f"{assigned_circle} के अंतर्गत समस्त थानों में खोज")
+            cs_c1, cs_c2 = st.columns(2)
+            with cs_c1:
+                cs_pno = st.text_input("🔍 PNO से खोजें", "", key="circle_search_pno").strip()
+            with cs_c2:
+                cs_name = st.text_input("🔍 नाम से खोजें", "", key="circle_search_name").strip()
+            if st.button("🔍 खोजें", type="primary", use_container_width=True, key="circle_search_btn"):
+                if not cs_pno and not cs_name:
+                    st.warning("⚠️ कृपया PNO या नाम में से कम से कम एक भरें।")
+                elif not circle_thana_list:
+                    st.info("ℹ️ इस सर्किल में कोई थाना मैप नहीं है।")
+                else:
+                    conn_cs = get_db_connection()
+                    if conn_cs is not None:
                         try:
-                            cursor_chk_c = conn_c.cursor()
-                            cursor_chk_c.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
-                            thana_custom_sets_c = set([row[0] for row in cursor_chk_c.fetchall()])
-                            cursor_chk_c.close()
-                        except Exception:
-                            pass
+                            fmt_cs = ','.join(['%s'] * len(circle_thana_list))
+                            q_cs = f"""
+                                SELECT pno_number AS 'PNO', emp_name AS 'नाम', designation AS 'पदनाम',
+                                       Thana AS 'थाना', mobile_number AS 'मोबाइल नंबर'
+                                FROM employees
+                                WHERE Thana IN ({fmt_cs})
+                            """
+                            cs_params = list(circle_thana_list)
+                            if cs_pno:
+                                q_cs += " AND pno_number LIKE %s"
+                                cs_params.append(f"%{cs_pno}%")
+                            if cs_name:
+                                q_cs += " AND emp_name LIKE %s"
+                                cs_params.append(f"%{cs_name}%")
+                            q_cs += " ORDER BY Thana, emp_name"
+                            df_cs = pd.read_sql(q_cs, conn_cs, params=cs_params)
+                            conn_cs.close()
+                            if df_cs.empty:
+                                st.warning("⚠️ खोज शर्त के अनुसार कोई कर्मी नहीं मिला।")
+                            else:
+                                df_cs['PNO'] = df_cs['PNO'].apply(norm_pno)
+                                df_cs['मोबाइल नंबर'] = df_cs['मोबाइल नंबर'].fillna("N/A")
+                                df_cs.insert(0, 'क्रम सं.', range(1, len(df_cs) + 1))
+                                st.success(f"✅ कुल {len(df_cs)} कर्मी मिले।")
+                                st.dataframe(df_cs, use_container_width=True, hide_index=True)
+                        except Exception as e_cs:
+                            st.error(f"खोज त्रुटि: {e_cs}")
+                            if conn_cs.is_connected():
+                                conn_cs.close()
 
-                        common_keywords_c = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
-                        formatted_date_str_c = circle_track_date.strftime('%d-%m-%Y')
-                        display_thana_name_c = "सर्किल के समस्त थानों का संयुक्त" if circle_track_thana == "सर्किल के सभी थाने" else f" {circle_track_thana}"
+        elif circle_selected_nav == "c_tab3":
+            render_section_header("📅 सर्किल रिपोर्ट एवं Excel डाउनलोड", f"{assigned_circle} — दिनांक आधारित ड्यूटी रिपोर्ट")
+            cr_c1, cr_c2, cr_c3 = st.columns(3)
+            with cr_c1:
+                cr_from = st.date_input("तिथि (From)", date.today(), key="circle_rep_from")
+            with cr_c2:
+                cr_to = st.date_input("तिथि (To)", date.today(), key="circle_rep_to")
+            with cr_c3:
+                cr_thana = st.selectbox("थाना फ़िल्टर", ["सर्किल के सभी थाने"] + circle_thana_list, key="circle_rep_thana")
 
-                        if df_live_duty_c.empty:
-                            st.info("💡 चयनित फ़िल्टर और तिथि के अनुसार कोई ड्यूटी नहीं मिली।")
+            if st.button("🔍 रिपोर्ट निकालें", type="primary", use_container_width=True, key="circle_rep_btn"):
+                if cr_from > cr_to:
+                    st.error("❌ 'From' दिनांक 'To' दिनांक से बाद की नहीं हो सकती!")
+                elif not circle_thana_list:
+                    st.info("ℹ️ इस सर्किल में कोई थाना मैप नहीं है।")
+                else:
+                    conn_cr = get_db_connection()
+                    if conn_cr is not None:
+                        try:
+                            target_thanas_cr = circle_thana_list if cr_thana == "सर्किल के सभी थाने" else [cr_thana]
+                            fmt_cr = ','.join(['%s'] * len(target_thanas_cr))
+                            q_cr = f"""
+                                SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
+                                       emp_name AS 'कर्मी का नाम', rank_name AS 'पदनाम',
+                                       thana AS 'थाना', duty_details AS 'ड्यूटी विवरण'
+                                FROM duty_allocations
+                                WHERE duty_date BETWEEN %s AND %s AND thana IN ({fmt_cr})
+                                ORDER BY duty_date ASC, thana ASC
+                            """
+                            df_cr = pd.read_sql(q_cr, conn_cr, params=[cr_from, cr_to] + target_thanas_cr)
+                            conn_cr.close()
+                            if df_cr.empty:
+                                st.info("💡 चयनित फ़िल्टर के अनुसार कोई ड्यूटी रिकॉर्ड नहीं मिला।")
+                                st.session_state.circle_report_df = None
+                            else:
+                                df_cr['PNO नंबर'] = df_cr['PNO नंबर'].apply(norm_pno)
+                                df_cr.insert(0, 'क्रम सं.', range(1, len(df_cr) + 1))
+                                st.session_state.circle_report_df = df_cr
+                                st.success(f"✅ कुल {len(df_cr)} ड्यूटी रिकॉर्ड मिले।")
+                        except Exception as e_cr:
+                            st.error(f"रिपोर्ट त्रुटि: {e_cr}")
+                            if conn_cr.is_connected():
+                                conn_cr.close()
+
+            if st.session_state.get("circle_report_df") is not None:
+                df_cr_show = st.session_state.circle_report_df
+                st.dataframe(df_cr_show, use_container_width=True, hide_index=True)
+                import io as _io_circle_rep
+                cr_buf = _io_circle_rep.BytesIO()
+                with pd.ExcelWriter(cr_buf, engine='openpyxl') as writer:
+                    df_cr_show.to_excel(writer, index=False, sheet_name='सर्किल ड्यूटी रिपोर्ट')
+                cr_buf.seek(0)
+                st.download_button(
+                    label="⬇️ Excel में डाउनलोड करें",
+                    data=cr_buf,
+                    file_name=f"{assigned_circle}_duty_report.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="circle_rep_download",
+                )
+
+        elif circle_selected_nav == "c_tab4":
+            render_section_header("🗓️ साप्ताहिक अवकाश (सर्किल स्तर)", f"{assigned_circle} के अंतर्गत समस्त थानों की सूची")
+            circle_wo_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="circle_wo_view_date")
+            if circle_thana_list:
+                conn_c_wo = get_db_connection()
+                if conn_c_wo is not None:
+                    try:
+                        format_strings_c_wo = ','.join(['%s'] * len(circle_thana_list))
+                        q_c_wo = f"""
+                            SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date
+                            FROM weekly_off_tracking
+                            WHERE thana_name IN ({format_strings_c_wo}) AND weekly_off_date = %s
+                            ORDER BY thana_name, emp_name
+                        """
+                        df_c_wo = pd.read_sql(q_c_wo, conn_c_wo, params=circle_thana_list + [circle_wo_view_date])
+                        conn_c_wo.close()
+                        if not df_c_wo.empty:
+                            df_c_wo_display = pd.DataFrame({
+                                "थाना": df_c_wo['thana_name'],
+                                "कर्मी का नाम": df_c_wo['emp_name'],
+                                "पदनाम": df_c_wo['rank_name'],
+                                "PNO": df_c_wo['pno_number'].apply(norm_pno),
+                                "मोबाइल नंबर": df_c_wo['mobile_number'].fillna("N/A"),
+                                "ड्यूटी प्वाइंट": df_c_wo['duty_point'].apply(strip_duty_datetime_range),
+                                "साप्ताहिक अवकाश दिनांक": df_c_wo['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
+                            })
+                            df_c_wo_display.insert(0, 'क्रम सं.', range(1, len(df_c_wo_display) + 1))
+                            st.success(f"✅ कुल {len(df_c_wo_display)} कर्मी।")
+                            st.dataframe(df_c_wo_display, use_container_width=True, hide_index=True)
                         else:
-                            df_live_duty_c['__श्रेणी__'] = df_live_duty_c['आवंटित ड्यूटी विवरण'].apply(
-                                lambda x: categorize_duty_detail(x, thana_custom_sets_c, common_keywords_c)
+                            st.info("ℹ️ इस दिनांक को इस सर्किल में साप्ताहिक अवकाश निर्धारित नहीं है।")
+                    except Exception as e_c_wo:
+                        st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_c_wo}")
+                        if conn_c_wo.is_connected():
+                            conn_c_wo.close()
+
+        if circle_selected_nav == "c_tab1":
+
+            cc1, cc2, cc3 = st.columns(3)
+            with cc1:
+                circle_track_date = st.date_input("ऑडिट दिनांक", date.today(), key="circle_track_date_v1")
+            with cc2:
+                circle_track_thana = st.selectbox("थाना फ़िल्टर", ["सर्किल के सभी थाने"] + circle_thana_list, key="circle_track_thana_v1")
+            with cc3:
+                circle_track_duty = st.selectbox("ड्यूटी संवर्ग फ़िल्टर", ["सभी ड्यूटियाँ"] + DUTY_TYPES, key="circle_track_duty_v1")
+
+            # ✅ नई सुविधा: सर्किल का आज का ड्यूटी सारांश — ड्यूटी में लगे कर्मी + शेष बचे कर्मी (साथ-साथ)
+            # (ऊपर चुने गए थाना फ़िल्टर के अनुसार — "सर्किल के सभी थाने" या कोई एक थाना)
+            circle_summary_view_date = st.date_input("📅 सारांश हेतु दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="circle_summary_view_date")
+
+            df_c_all = pd.DataFrame()
+            df_c_rem_available = pd.DataFrame()
+            df_c_crosstab = None
+            df_c_remaining_summary = pd.DataFrame([{'क्र0सं0': 1, 'कुल शेष कर्मी': 0}])
+            try:
+                summary_thana_list_circle = circle_thana_list if circle_track_thana == "सर्किल के सभी थाने" else [circle_track_thana]
+                if summary_thana_list_circle:
+                    conn_c_summary = get_db_connection()
+                    if conn_c_summary is not None:
+                        cursor_c_summary = conn_c_summary.cursor()
+                        cursor_c_summary.execute("SET NAMES utf8mb4;")
+                        format_strings_cs = ','.join(['%s'] * len(summary_thana_list_circle))
+                        cursor_c_summary.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
+                        c_summary_custom_pts = set([r[0] for r in cursor_c_summary.fetchall()])
+
+                        cursor_c_summary.execute(
+                            f"SELECT pno_number, emp_name, designation, Thana FROM employees WHERE Thana IN ({format_strings_cs})",
+                            summary_thana_list_circle
+                        )
+                        df_c_rem_emp = pd.DataFrame(
+                            cursor_c_summary.fetchall(), columns=['pno_number', 'emp_name', 'designation', 'Thana']
+                        )
+                        df_c_rem_emp['pno_clean'] = df_c_rem_emp['pno_number'].apply(norm_pno)
+
+                        # ✅ FIX: पहले सर्किल-स्तर पर अपना अलग, पुराना inline busy-check लॉजिक
+                        # था (थाना/HQ से मेल न खाने वाला) — अब पूरे पोर्टल जैसे ही साझा
+                        # get_busy_employee_map() फंक्शन से — हर स्तर पर बिल्कुल एक जैसा,
+                        # सुसंगत (consistent) नतीजा मिलेगा।
+                        c_busy_pnos_rem, c_busy_details_rem, _ = get_busy_employee_map(
+                            summary_thana_list_circle, circle_summary_view_date, conn=conn_c_summary
+                        )
+                        conn_c_summary.close()
+
+                        df_c_all = df_c_rem_emp[df_c_rem_emp['pno_clean'].isin(c_busy_pnos_rem)].copy()
+                        df_c_all['duty_details'] = df_c_all['pno_clean'].map(c_busy_details_rem)
+                        df_c_all = df_c_all.rename(columns={'designation': 'rank_name', 'Thana': 'thana'})[
+                            ['emp_name', 'pno_number', 'rank_name', 'duty_details', 'thana']
+                        ]
+
+                        df_c_rem_available = df_c_rem_emp[~df_c_rem_emp['pno_clean'].isin(c_busy_pnos_rem)]
+                        if not df_c_rem_available.empty:
+                            c_rem_row = {'क्र0सं0': 1}
+                            c_rem_row.update(df_c_rem_available['designation'].value_counts().to_dict())
+                            c_rem_row['कुल शेष कर्मी'] = df_c_rem_available.shape[0]
+                            df_c_remaining_summary = pd.DataFrame([c_rem_row])
+
+                        summary_label_circle = "सर्किल के समस्त थानों का" if circle_track_thana == "सर्किल के सभी थाने" else f"{circle_track_thana} का"
+                        if not df_c_all.empty:
+                            c_summary_keywords = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+                            df_c_all['श्रेणी'] = df_c_all['duty_details'].apply(
+                                lambda x: categorize_duty_detail(x, c_summary_custom_pts, c_summary_keywords)
                             )
-                            df_manual_c = df_live_duty_c[df_live_duty_c['__श्रेणी__'] == 'मैनुअल ड्यूटी'].drop(columns='__श्रेणी__')
-                            df_auto_c = df_live_duty_c[df_live_duty_c['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns='__श्रेणी__')
-                            df_leave_c = df_live_duty_c[df_live_duty_c['__श्रेणी__'] == 'अवकाश'].drop(columns='__श्रेणी__')
-                            df_special_c = df_live_duty_c[df_live_duty_c['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns='__श्रेणी__')
-
-                            count_manual_c, count_auto_c, count_leave_c, count_special_c = len(df_manual_c), len(df_auto_c), len(df_leave_c), len(df_special_c)
-
-                            st.success(
-                                f"📊 **कुल ड्यूटी रिकॉर्ड ({formatted_date_str_c}):** "
-                                f"मैनुअल: **{count_manual_c}** | ऑटो: **{count_auto_c}** | "
-                                f"अवकाश: **{count_leave_c}** | विशेष ड्यूटी: **{count_special_c}**"
+                            df_c_crosstab = pd.crosstab(
+                                df_c_all['श्रेणी'], df_c_all['rank_name'],
+                                margins=True, margins_name='कुल'
                             )
-                            st.markdown("---")
 
-                            df_c_remaining_staff = pd.DataFrame()
-                            conn_c_remaining_pre = get_db_connection()
-                            if conn_c_remaining_pre is not None:
-                                try:
-                                    cursor_c_remaining_pre = conn_c_remaining_pre.cursor()
-                                    cursor_c_remaining_pre.execute("SET NAMES utf8mb4;")
-                                    q_emp_c = f"SELECT pno_number, emp_name, designation, Thana, mobile_number FROM employees WHERE Thana IN ({format_strings_c}) ORDER BY Thana, designation, emp_name ASC"
-                                    cursor_c_remaining_pre.execute(q_emp_c, target_thana_filter_list)
-                                    df_c_remaining_all_emp = pd.DataFrame(
-                                        cursor_c_remaining_pre.fetchall(),
-                                        columns=['pno_number', 'emp_name', 'designation', 'Thana', 'mobile_number']
-                                    )
-                                    df_c_remaining_all_emp['pno_clean'] = df_c_remaining_all_emp['pno_number'].apply(norm_pno)
+                        render_unified_duty_summary_table(
+                            header_title=f"📊 {assigned_circle} — ड्यूटी सारांश दिनांक {circle_summary_view_date.strftime('%d-%m-%Y')}",
+                            df_busy=df_c_all, rank_col_busy='rank_name',
+                            df_all_emp=df_c_rem_emp, rank_col_emp='designation',
+                            df_available_emp=df_c_rem_available, rank_col_avail='designation'
+                        )
+            except Exception:
+                pass
 
-                                    # ✅ FIX: पहले यहाँ भी अपना अलग, पुराना inline busy-check लॉजिक
-                                    # था — अब साझा get_busy_employee_map() फंक्शन से, ताकि सारांश-
-                                    # बॉक्स व "शेष/उपलब्ध" टैब हमेशा एक जैसा नंबर दिखाएं।
-                                    c_remaining_busy_pnos_pre, _, _ = get_busy_employee_map(
-                                        target_thana_filter_list, circle_track_date, conn=conn_c_remaining_pre
-                                    )
-                                    conn_c_remaining_pre.close()
+            # ✅ नई सुविधा: पदवार नाम-सूची (ड्रॉपडाउन से) + Excel डाउनलोड
+            st.markdown("#### 🔍 पदवार कर्मी-नाम विवरण")
+            c_drill_col1, c_drill_col2 = st.columns(2)
+            with c_drill_col1:
+                st.markdown("**🔵 ड्यूटी में लगे कर्मी — पद चुनें**")
+                c_busy_ranks = sorted(df_c_all['rank_name'].unique().tolist()) if not df_c_all.empty else []
+                if c_busy_ranks:
+                    c_selected_busy_rank = st.selectbox(
+                        "पद", ["-- पद चुनें --"] + c_busy_ranks, key="circle_summary_busy_rank_select"
+                    )
+                    if c_selected_busy_rank != "-- पद चुनें --":
+                        df_names_busy_c = df_c_all[df_c_all['rank_name'] == c_selected_busy_rank][['emp_name', 'thana']].reset_index(drop=True)
+                        df_names_busy_c.columns = ['नाम', 'थाना']
+                        df_names_busy_c.insert(0, 'क्रम सं.', range(1, len(df_names_busy_c) + 1))
+                        st.success(f"✅ कुल {len(df_names_busy_c)} कर्मी:")
+                        st.dataframe(df_names_busy_c, hide_index=True, use_container_width=True)
+                else:
+                    st.caption("इस दिनांक को कोई ड्यूटी दर्ज नहीं है।")
+            with c_drill_col2:
+                st.markdown("**🟢 शेष/उपलब्ध कर्मी — पद चुनें**")
+                c_avail_ranks = sorted(df_c_rem_available['designation'].unique().tolist()) if not df_c_rem_available.empty else []
+                if c_avail_ranks:
+                    c_selected_avail_rank = st.selectbox(
+                        "पद", ["-- पद चुनें --"] + c_avail_ranks, key="circle_summary_avail_rank_select"
+                    )
+                    if c_selected_avail_rank != "-- पद चुनें --":
+                        df_avail_display_c = df_c_rem_available[
+                            df_c_rem_available['designation'] == c_selected_avail_rank
+                        ][['emp_name', 'pno_clean']].reset_index(drop=True)
+                        df_avail_display_c.columns = ['नाम', 'PNO']
+                        df_avail_display_c.insert(0, 'क्रम सं.', range(1, len(df_avail_display_c) + 1))
+                        st.success(f"✅ कुल {len(df_avail_display_c)} कर्मी:")
+                        st.dataframe(df_avail_display_c, hide_index=True, use_container_width=True)
+                else:
+                    st.caption("इस दिनांक को कोई कर्मी शेष नहीं है।")
 
-                                    df_c_remaining_staff = df_c_remaining_all_emp[
-                                        ~df_c_remaining_all_emp['pno_clean'].isin(c_remaining_busy_pnos_pre)
-                                    ].copy()
-                                except Exception:
-                                    if conn_c_remaining_pre.is_connected():
+            # ✅ नई सुविधा: समरी Excel डाउनलोड
+            try:
+                import io as _io_c_summary
+                c_summary_excel_buf = _io_c_summary.BytesIO()
+                with pd.ExcelWriter(c_summary_excel_buf, engine='openpyxl') as writer:
+                    if df_c_crosstab is not None:
+                        df_c_crosstab.to_excel(writer, sheet_name='ड्यूटी में लगे (पदवार)')
+                    df_c_remaining_summary.to_excel(writer, sheet_name='शेष उपलब्ध (पदवार)', index=False)
+                c_summary_excel_buf.seek(0)
+                st.download_button(
+                    label="⬇️ समरी Excel में डाउनलोड करें",
+                    data=c_summary_excel_buf,
+                    file_name=f"duty_summary_{assigned_circle}_{circle_summary_view_date.strftime('%Y%m%d')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="circle_summary_download_btn"
+                )
+            except Exception:
+                pass
+
+            st.markdown("---")
+            if st.button("🔍 **लाइव ड्यूटी चेक करें**", type="primary", use_container_width=True, key="circle_refresh_btn_v1"):
+                if not circle_thana_list:
+                    st.info("💡 इस सर्किल में कोई थाना मैप नहीं है।")
+                else:
+                    conn_c = get_db_connection()
+                    if conn_c is not None:
+                        try:
+                            cursor_c = conn_c.cursor()
+                            cursor_c.execute("SET NAMES utf8mb4;")
+
+                            target_thana_filter_list = circle_thana_list if circle_track_thana == "सर्किल के सभी थाने" else [circle_track_thana]
+                            format_strings_c = ','.join(['%s'] * len(target_thana_filter_list))
+
+                            q_alloc_c = f"""
+                                SELECT duty_date AS 'दिनांक', pno_number AS 'PNO नंबर',
+                                       emp_name AS 'कर्मचारी का नाम', rank_name AS 'पदनाम',
+                                       thana AS 'थाना/शाखा', duty_details AS 'आवंटित ड्यूटी विवरण',
+                                       leave_from AS 'अवकाश प्रारम्भ', leave_to AS 'अवकाश समाप्ति'
+                                FROM duty_allocations
+                                WHERE duty_date = %s AND thana IN ({format_strings_c})
+                            """
+                            alloc_params_c = [circle_track_date] + target_thana_filter_list
+                            if circle_track_duty != "सभी ड्यूटियाँ":
+                                q_alloc_c += " AND duty_details LIKE %s"
+                                alloc_params_c.append(f"%{circle_track_duty}%")
+
+                            df_live_duty_c = pd.read_sql(q_alloc_c, conn_c, params=alloc_params_c)
+                            if 'PNO नंबर' in df_live_duty_c.columns:
+                                df_live_duty_c['PNO नंबर'] = df_live_duty_c['PNO नंबर'].fillna(0).astype('Int64').astype(str).replace('<NA>', '').replace('0', '')
+
+                            thana_custom_sets_c = set()
+                            try:
+                                cursor_chk_c = conn_c.cursor()
+                                cursor_chk_c.execute("SELECT LOWER(TRIM(point_name)) FROM thana_duty_points")
+                                thana_custom_sets_c = set([row[0] for row in cursor_chk_c.fetchall()])
+                                cursor_chk_c.close()
+                            except Exception:
+                                pass
+
+                            common_keywords_c = ["veer", "vinay", "chauraha", "वीर", "विनय", "चौराहा"]
+                            formatted_date_str_c = circle_track_date.strftime('%d-%m-%Y')
+                            display_thana_name_c = "सर्किल के समस्त थानों का संयुक्त" if circle_track_thana == "सर्किल के सभी थाने" else f" {circle_track_thana}"
+
+                            if df_live_duty_c.empty:
+                                st.info("💡 चयनित फ़िल्टर और तिथि के अनुसार कोई ड्यूटी नहीं मिली।")
+                            else:
+                                df_live_duty_c['__श्रेणी__'] = df_live_duty_c['आवंटित ड्यूटी विवरण'].apply(
+                                    lambda x: categorize_duty_detail(x, thana_custom_sets_c, common_keywords_c)
+                                )
+                                df_manual_c = df_live_duty_c[df_live_duty_c['__श्रेणी__'] == 'मैनुअल ड्यूटी'].drop(columns='__श्रेणी__')
+                                df_auto_c = df_live_duty_c[df_live_duty_c['__श्रेणी__'] == 'ऑटो-ड्यूटी'].drop(columns='__श्रेणी__')
+                                df_leave_c = df_live_duty_c[df_live_duty_c['__श्रेणी__'] == 'अवकाश'].drop(columns='__श्रेणी__')
+                                df_special_c = df_live_duty_c[df_live_duty_c['__श्रेणी__'] == 'विशेष ड्यूटी'].drop(columns='__श्रेणी__')
+
+                                count_manual_c, count_auto_c, count_leave_c, count_special_c = len(df_manual_c), len(df_auto_c), len(df_leave_c), len(df_special_c)
+
+                                st.success(
+                                    f"📊 **कुल ड्यूटी रिकॉर्ड ({formatted_date_str_c}):** "
+                                    f"मैनुअल: **{count_manual_c}** | ऑटो: **{count_auto_c}** | "
+                                    f"अवकाश: **{count_leave_c}** | विशेष ड्यूटी: **{count_special_c}**"
+                                )
+                                st.markdown("---")
+
+                                df_c_remaining_staff = pd.DataFrame()
+                                conn_c_remaining_pre = get_db_connection()
+                                if conn_c_remaining_pre is not None:
+                                    try:
+                                        cursor_c_remaining_pre = conn_c_remaining_pre.cursor()
+                                        cursor_c_remaining_pre.execute("SET NAMES utf8mb4;")
+                                        q_emp_c = f"SELECT pno_number, emp_name, designation, Thana, mobile_number FROM employees WHERE Thana IN ({format_strings_c}) ORDER BY Thana, designation, emp_name ASC"
+                                        cursor_c_remaining_pre.execute(q_emp_c, target_thana_filter_list)
+                                        df_c_remaining_all_emp = pd.DataFrame(
+                                            cursor_c_remaining_pre.fetchall(),
+                                            columns=['pno_number', 'emp_name', 'designation', 'Thana', 'mobile_number']
+                                        )
+                                        df_c_remaining_all_emp['pno_clean'] = df_c_remaining_all_emp['pno_number'].apply(norm_pno)
+
+                                        # ✅ FIX: पहले यहाँ भी अपना अलग, पुराना inline busy-check लॉजिक
+                                        # था — अब साझा get_busy_employee_map() फंक्शन से, ताकि सारांश-
+                                        # बॉक्स व "शेष/उपलब्ध" टैब हमेशा एक जैसा नंबर दिखाएं।
+                                        c_remaining_busy_pnos_pre, _, _ = get_busy_employee_map(
+                                            target_thana_filter_list, circle_track_date, conn=conn_c_remaining_pre
+                                        )
                                         conn_c_remaining_pre.close()
 
-                            circle_sub1, circle_sub2, circle_sub3, circle_sub4, circle_sub5, circle_sub6 = st.tabs([
-                                f"🏢 मैनुअल ({count_manual_c})",
-                                f"🤖 ऑटो-ड्यूटी ({count_auto_c})",
-                                f"🏖️ अवकाश ({count_leave_c})",
-                                f"⭐ विशेष ड्यूटी ({count_special_c})",
-                                f"📊 संयुक्त सूची ({len(df_live_duty_c)})",
-                                f"🟢 शेष/उपलब्ध ({len(df_c_remaining_staff)})"
-                            ])
+                                        df_c_remaining_staff = df_c_remaining_all_emp[
+                                            ~df_c_remaining_all_emp['pno_clean'].isin(c_remaining_busy_pnos_pre)
+                                        ].copy()
+                                    except Exception:
+                                        if conn_c_remaining_pre.is_connected():
+                                            conn_c_remaining_pre.close()
 
-                            with circle_sub1:
-                                if count_manual_c > 0:
-                                    df_mc = df_manual_c.sort_values(by='आवंटित ड्यूटी विवरण', kind='stable').reset_index(drop=True)
-                                    df_mc.insert(0, 'क्रम सं.', range(1, len(df_mc) + 1))
-                                    st.markdown(f"🏢 **मैनुअल ड्यूटी — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
-                                    st.dataframe(df_mc, use_container_width=True, hide_index=True)
-                                else:
-                                    st.info("📌 कोई मैनुअल ड्यूटी रिकॉर्ड नहीं मिला।")
+                                circle_sub1, circle_sub2, circle_sub3, circle_sub4, circle_sub5, circle_sub6 = st.tabs([
+                                    f"🏢 मैनुअल ({count_manual_c})",
+                                    f"🤖 ऑटो-ड्यूटी ({count_auto_c})",
+                                    f"🏖️ अवकाश ({count_leave_c})",
+                                    f"⭐ विशेष ड्यूटी ({count_special_c})",
+                                    f"📊 संयुक्त सूची ({len(df_live_duty_c)})",
+                                    f"🟢 शेष/उपलब्ध ({len(df_c_remaining_staff)})"
+                                ])
 
-                            with circle_sub2:
-                                if count_auto_c > 0:
-                                    df_ac = df_auto_c.sort_values(by='आवंटित ड्यूटी विवरण', kind='stable').reset_index(drop=True)
-                                    df_ac.insert(0, 'क्रम सं.', range(1, len(df_ac) + 1))
-                                    st.markdown(f"📋 **ऑटो-ड्यूटी — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
-                                    st.dataframe(df_ac, use_container_width=True, hide_index=True)
-                                else:
-                                    st.info("📌 कोई ऑटो-ड्यूटी रिकॉर्ड नहीं मिला।")
+                                with circle_sub1:
+                                    if count_manual_c > 0:
+                                        df_mc = df_manual_c.sort_values(by='आवंटित ड्यूटी विवरण', kind='stable').reset_index(drop=True)
+                                        df_mc.insert(0, 'क्रम सं.', range(1, len(df_mc) + 1))
+                                        st.markdown(f"🏢 **मैनुअल ड्यूटी — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
+                                        st.dataframe(df_mc, use_container_width=True, hide_index=True)
+                                    else:
+                                        st.info("📌 कोई मैनुअल ड्यूटी रिकॉर्ड नहीं मिला।")
 
-                            with circle_sub3:
-                                if count_leave_c > 0:
-                                    df_lc = df_leave_c.sort_values(by='कर्मचारी का नाम', kind='stable').reset_index(drop=True)
-                                    df_lc.insert(0, 'क्रम सं.', range(1, len(df_lc) + 1))
-                                    st.markdown(f"🏖️ **अवकाश पर गए कर्मी — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
-                                    st.dataframe(df_lc, use_container_width=True, hide_index=True)
-                                else:
-                                    st.info("📌 इस तिथि को कोई कर्मी अवकाश पर नहीं है।")
+                                with circle_sub2:
+                                    if count_auto_c > 0:
+                                        df_ac = df_auto_c.sort_values(by='आवंटित ड्यूटी विवरण', kind='stable').reset_index(drop=True)
+                                        df_ac.insert(0, 'क्रम सं.', range(1, len(df_ac) + 1))
+                                        st.markdown(f"📋 **ऑटो-ड्यूटी — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
+                                        st.dataframe(df_ac, use_container_width=True, hide_index=True)
+                                    else:
+                                        st.info("📌 कोई ऑटो-ड्यूटी रिकॉर्ड नहीं मिला।")
 
-                            with circle_sub4:
-                                if count_special_c > 0:
-                                    df_sc = df_special_c.sort_values(by='कर्मचारी का नाम', kind='stable').reset_index(drop=True)
-                                    df_sc.insert(0, 'क्रम सं.', range(1, len(df_sc) + 1))
-                                    st.markdown(f"⭐ **विशेष ड्यूटी सूची — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
-                                    st.dataframe(df_sc, use_container_width=True, hide_index=True)
-                                else:
-                                    st.info("📌 इस तिथि को कोई विशेष ड्यूटी दर्ज नहीं है।")
+                                with circle_sub3:
+                                    if count_leave_c > 0:
+                                        df_lc = df_leave_c.sort_values(by='कर्मचारी का नाम', kind='stable').reset_index(drop=True)
+                                        df_lc.insert(0, 'क्रम सं.', range(1, len(df_lc) + 1))
+                                        st.markdown(f"🏖️ **अवकाश पर गए कर्मी — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
+                                        st.dataframe(df_lc, use_container_width=True, hide_index=True)
+                                    else:
+                                        st.info("📌 इस तिथि को कोई कर्मी अवकाश पर नहीं है।")
 
-                            with circle_sub5:
-                                df_combined_c = df_live_duty_c.rename(columns={'__श्रेणी__': 'श्रेणी'})
-                                cols_order_c = ['श्रेणी'] + [c for c in df_combined_c.columns if c != 'श्रेणी']
-                                df_combined_c = df_combined_c[cols_order_c].sort_values(
-                                    by=['श्रेणी', 'आवंटित ड्यूटी विवरण'], kind='stable'
-                                ).reset_index(drop=True)
-                                df_combined_c.insert(0, 'क्रम सं.', range(1, len(df_combined_c) + 1))
-                                st.markdown(f"📊 **संयुक्त (सभी श्रेणी) सूची — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
-                                st.dataframe(df_combined_c, use_container_width=True, hide_index=True)
+                                with circle_sub4:
+                                    if count_special_c > 0:
+                                        df_sc = df_special_c.sort_values(by='कर्मचारी का नाम', kind='stable').reset_index(drop=True)
+                                        df_sc.insert(0, 'क्रम सं.', range(1, len(df_sc) + 1))
+                                        st.markdown(f"⭐ **विशेष ड्यूटी सूची — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
+                                        st.dataframe(df_sc, use_container_width=True, hide_index=True)
+                                    else:
+                                        st.info("📌 इस तिथि को कोई विशेष ड्यूटी दर्ज नहीं है।")
 
-                            with circle_sub6:
-                                st.markdown(f"### 🟢 शेष / उपलब्ध कर्मी सूची — {display_thana_name_c}, दिनांक: {formatted_date_str_c} (कुल: {len(df_c_remaining_staff)})")
-                                if not df_c_remaining_staff.empty:
-                                    df_c_remaining_display = pd.DataFrame({
-                                        "नाम": df_c_remaining_staff['emp_name'],
-                                        "पदनाम": df_c_remaining_staff['designation'],
-                                        "थाना": df_c_remaining_staff['Thana'],
-                                        "PNO": df_c_remaining_staff['pno_clean'],
-                                        "मोबाइल नंबर": df_c_remaining_staff['mobile_number'].fillna("N/A")
-                                    }).sort_values(by=['थाना', 'पदनाम', 'नाम'], kind='stable').reset_index(drop=True)
-                                    df_c_remaining_display.insert(0, 'क्रम सं.', range(1, len(df_c_remaining_display) + 1))
-                                    st.success(f"✅ इस समय {len(df_c_remaining_staff)} कर्मी किसी भी ड्यूटी/अवकाश में नहीं हैं — उपलब्ध हैं।")
-                                    st.dataframe(df_c_remaining_display, use_container_width=True, hide_index=True)
-                                else:
-                                    st.info("ℹ️ इस समय चयनित फ़िल्टर के अनुसार सभी कर्मियों की ड्यूटी/अवकाश लग चुकी है — कोई कर्मी शेष नहीं है।")
-                    except Exception as e_main_c:
-                        st.error(f"डेटाबेस सिंक त्रुटि: {str(e_main_c)}")
-                    finally:
-                        conn_c.close()
-                    # ✅ नई सुविधा: साप्ताहिक अवकाश — इस सर्किल के सभी थानों का, गुलाबी रंग में हाइलाइट
-        st.markdown("<br>", unsafe_allow_html=True)
-        st.markdown("""
-            <div style="background: linear-gradient(90deg, #C2186B 0%, #FF4FA3 100%); color:#fff;
-                        padding:10px 16px; border-radius:8px 8px 0 0; font-weight:bold; font-size:17px;
-                        text-align:center;">
-                🗓️ साप्ताहिक अवकाश (इस सर्किल के सभी थाने)
-            </div>
-        """, unsafe_allow_html=True)
-        circle_wo_view_date = st.date_input("📅 दिनांक चुनें (डिफ़ॉल्ट: आज)", date.today(), key="circle_wo_view_date")
+                                with circle_sub5:
+                                    df_combined_c = df_live_duty_c.rename(columns={'__श्रेणी__': 'श्रेणी'})
+                                    cols_order_c = ['श्रेणी'] + [c for c in df_combined_c.columns if c != 'श्रेणी']
+                                    df_combined_c = df_combined_c[cols_order_c].sort_values(
+                                        by=['श्रेणी', 'आवंटित ड्यूटी विवरण'], kind='stable'
+                                    ).reset_index(drop=True)
+                                    df_combined_c.insert(0, 'क्रम सं.', range(1, len(df_combined_c) + 1))
+                                    st.markdown(f"📊 **संयुक्त (सभी श्रेणी) सूची — {display_thana_name_c}, दिनांक: {formatted_date_str_c}**")
+                                    st.dataframe(df_combined_c, use_container_width=True, hide_index=True)
 
-        if circle_thana_list:
-            conn_c_wo = get_db_connection()
-            if conn_c_wo is not None:
-                try:
-                    format_strings_c_wo = ','.join(['%s'] * len(circle_thana_list))
-                    q_c_wo = f"""
-                        SELECT thana_name, emp_name, pno_number, mobile_number, rank_name, duty_point, weekly_off_date
-                        FROM weekly_off_tracking
-                        WHERE thana_name IN ({format_strings_c_wo}) AND weekly_off_date = %s
-                        ORDER BY thana_name, emp_name
-                    """
-                    df_c_wo = pd.read_sql(q_c_wo, conn_c_wo, params=circle_thana_list + [circle_wo_view_date])
-                    conn_c_wo.close()
-
-                    if not df_c_wo.empty:
-                        df_c_wo_display = pd.DataFrame({
-                            "थाना": df_c_wo['thana_name'],
-                            "कर्मी का नाम": df_c_wo['emp_name'],
-                            "पदनाम": df_c_wo['rank_name'],
-                            "PNO": df_c_wo['pno_number'].apply(norm_pno),
-                            "मोबाइल नंबर": df_c_wo['mobile_number'].fillna("N/A"),
-                            "ड्यूटी प्वाइंट": df_c_wo['duty_point'].apply(strip_duty_datetime_range),
-                            "साप्ताहिक अवकाश दिनांक": df_c_wo['weekly_off_date'].apply(lambda d: d.strftime('%d-%m-%Y'))
-                        })
-                        df_c_wo_display.insert(0, 'क्रम सं.', range(1, len(df_c_wo_display) + 1))
-                        st.success(f"✅ कुल {len(df_c_wo_display)} कर्मी।")
-                        st.dataframe(df_c_wo_display, use_container_width=True, hide_index=True)
-                    else:
-                        st.info("ℹ️ इस दिनांक को इस सर्किल में साप्ताहिक अवकाश निर्धारित नहीं है।")
-                except Exception as e_c_wo:
-                    st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_c_wo}")
-                    if conn_c_wo.is_connected():
-                        conn_c_wo.close()
-
+                                with circle_sub6:
+                                    st.markdown(f"### 🟢 शेष / उपलब्ध कर्मी सूची — {display_thana_name_c}, दिनांक: {formatted_date_str_c} (कुल: {len(df_c_remaining_staff)})")
+                                    if not df_c_remaining_staff.empty:
+                                        df_c_remaining_display = pd.DataFrame({
+                                            "नाम": df_c_remaining_staff['emp_name'],
+                                            "पदनाम": df_c_remaining_staff['designation'],
+                                            "थाना": df_c_remaining_staff['Thana'],
+                                            "PNO": df_c_remaining_staff['pno_clean'],
+                                            "मोबाइल नंबर": df_c_remaining_staff['mobile_number'].fillna("N/A")
+                                        }).sort_values(by=['थाना', 'पदनाम', 'नाम'], kind='stable').reset_index(drop=True)
+                                        df_c_remaining_display.insert(0, 'क्रम सं.', range(1, len(df_c_remaining_display) + 1))
+                                        st.success(f"✅ इस समय {len(df_c_remaining_staff)} कर्मी किसी भी ड्यूटी/अवकाश में नहीं हैं — उपलब्ध हैं।")
+                                        st.dataframe(df_c_remaining_display, use_container_width=True, hide_index=True)
+                                    else:
+                                        st.info("ℹ️ इस समय चयनित फ़िल्टर के अनुसार सभी कर्मियों की ड्यूटी/अवकाश लग चुकी है — कोई कर्मी शेष नहीं है।")
+                        except Exception as e_main_c:
+                            st.error(f"डेटाबेस सिंक त्रुटि: {str(e_main_c)}")
+                        finally:
+                            conn_c.close()
     # =========================================================================
     # THANA USER VIEW
     # =========================================================================
@@ -8357,11 +8249,6 @@ else:
                         # अब सिर्फ नीचे वाली रंगीन (हाइलाइटेड) टेबल ही दिखेगी।
                         # ✅ नई सुविधा: "साप्ताहिक अवकाश दिनांक" कॉलम को हरे रंग में हाइलाइट
                         # करना — ताकि उस ख़ास तारीख़ पर तुरंत ध्यान जाए।
-                        def _highlight_wo_date_col(df_wo_style):
-                            styles = pd.DataFrame('', index=df_wo_style.index, columns=df_wo_style.columns)
-                            if 'साप्ताहिक अवकाश दिनांक' in df_wo_style.columns:
-                                styles['साप्ताहिक अवकाश दिनांक'] = 'background-color:#A5D6A7; font-weight:bold; color:#1B5E20;'
-                            return styles
                         styled_wo_today = df_wo_today_display.style.apply(_highlight_wo_date_col, axis=None)
                         try:
                             styled_wo_today = styled_wo_today.hide(axis="index")

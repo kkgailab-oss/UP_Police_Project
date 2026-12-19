@@ -19,3 +19,24 @@
 4. `15_create_jhansi_range_kanpur_zone_logins.py` — Creates `range_jhansi` & `zone_kanpur` logins.
 5. `thana_input_jhansi.xlsx`, `thana_input_jalaun.xlsx`, `thana_input_lalitpur.xlsx` — Empty Excel templates.
 6. `JHANSI_RANGE_SETUP_GUIDE.md` — Step-by-step Hindi setup guide.
+
+
+---
+
+# Approved Blueprint: World-Class UI/UX & Multi-Role Redesign
+
+**Approved On:** 2026-12-19
+**Architecture:** Extract cohesive design tokens, Light/Dark Command theme switcher, KPI strip, status badges, and live footer into `ui_theme.py` imported by `App.py`, preserving 100% of existing `session_state` keys, SQL queries, `auth_helpers.py`, and `special_duty_utils.py` logic.
+
+## 1. Design System (`ui_theme.py`)
+- **UP Police Executive Light (Default):** Command Navy `#0B1F3A`, Khaki Gold `#C59B27`, Canvas `#F4F6F9`, Card `#FFFFFF`, Border `#E2E8F0`, Text `#0F172A`.
+- **Command Dark Mode (Sidebar Toggle):** Canvas `#0A1120`, Card `#111C33`, Border `#1E293B`, Text `#F8FAFC`, Gold `#D4AF37`.
+- **Semantic Badges:** Available `#0D9488`, On Duty `#1D4ED8`, Weekly Off/Special `#7C3AED`, Leave `#D97706`, Conflict `#DC2626`.
+- **Footer:** Fixed sleek Navy-Gold live-clock status bar replacing `<marquee>`.
+
+## 2. Role-by-Role Scope
+1. **Auth & Password Change:** Executive Auth Card + guided password onboarding.
+2. **HQ Master (`hq_master`):** 8 sidebar pages + 4-card District KPI Strip + clean badges/headers.
+3. **Hierarchy HQ (`district_hq`, `range_hq`, `zone_hq`):** Unified sidebar navigation (`h_tab1`–`h_tab4`) + Scope KPI Strip + persistent filter bar.
+4. **Circle Office (`circle`):** Upgraded to 4 sidebar pages: Live Audit (`c_tab1`), Circle Personnel Search (`c_tab2`), Circle Reports (`c_tab3`), Circle Weekly Off (`c_tab4`) + Circle KPI Strip.
+5. **Thana (`thana`):** 9 sidebar pages + Thana KPI Strip + unified table/form polish + deduplication of `fix_pno_float_format` and `_highlight_wo_date_col`.

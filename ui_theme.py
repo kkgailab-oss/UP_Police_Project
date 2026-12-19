@@ -1,0 +1,527 @@
+"""
+ui_theme.py
+World-Class Executive Design System for UP Police Duty Portal (Jhansi Range).
+Provides Light (UP Police Executive) & Dark (Command Center) themes,
+KPI cards, semantic badges, section headers, and fixed live-clock footer.
+"""
+
+import html
+import streamlit as st
+import streamlit.components.v1 as components
+
+
+def get_theme_tokens(dark_mode: bool = False) -> dict:
+    """Return design tokens for Light (Executive) or Dark (Command) mode."""
+    if dark_mode:
+        return {
+            "app_bg": "#0A1120",
+            "surface": "#111C33",
+            "surface_alt": "#162440",
+            "border": "#263554",
+            "navy": "#0B1F3A",
+            "navy_light": "#16355E",
+            "gold": "#D4AF37",
+            "gold_soft": "rgba(212, 175, 55, 0.16)",
+            "text_primary": "#F1F5F9",
+            "text_secondary": "#94A3B8",
+            "input_bg": "#182744",
+            "input_border": "#334155",
+            "sidebar_bg": "#0D172B",
+            "sidebar_text": "#E2E8F0",
+            "shadow": "0 4px 18px rgba(0, 0, 0, 0.35)",
+            "table_head_bg": "#16355E",
+            "table_head_text": "#F8FAFC",
+        }
+    return {
+        "app_bg": "#EEF2F7",
+        "surface": "#FFFFFF",
+        "surface_alt": "#F8FAFC",
+        "border": "#CBD5E1",
+        "navy": "#0B1F3A",
+        "navy_light": "#16355E",
+        "gold": "#C59B27",
+        "gold_soft": "rgba(197, 155, 39, 0.14)",
+        "text_primary": "#0F172A",
+        "text_secondary": "#475569",
+        "input_bg": "#F8FAFC",
+        "input_border": "#CBD5E1",
+        "sidebar_bg": "#0B1F3A",
+        "sidebar_text": "#F1F5F9",
+        "shadow": "0 4px 20px rgba(11, 31, 58, 0.08)",
+        "table_head_bg": "#0B1F3A",
+        "table_head_text": "#FFFFFF",
+    }
+
+
+SEMANTIC_COLORS = {
+    "navy": ("#0B1F3A", "#EFF6FF"),
+    "teal": ("#0D9488", "#ECFDF5"),
+    "blue": ("#1D4ED8", "#EFF6FF"),
+    "amber": ("#D97706", "#FFFBEB"),
+    "purple": ("#7C3AED", "#F5F3FF"),
+    "crimson": ("#DC2626", "#FEF2F2"),
+    "gold": ("#B48A18", "#FEFCE8"),
+}
+
+
+def render_theme_toggle() -> bool:
+    """Render a sleek Light/Dark Command toggle in the sidebar."""
+    if "ui_dark_mode" not in st.session_state:
+        st.session_state["ui_dark_mode"] = False
+    dark = st.sidebar.toggle(
+        "🌙 कमांड डार्क मोड",
+        value=st.session_state["ui_dark_mode"],
+        key="ui_dark_mode_toggle",
+        help="पोर्टल को डार्क या लाइट एग्जीक्यूटिव थीम में बदलें",
+    )
+    st.session_state["ui_dark_mode"] = bool(dark)
+    return bool(dark)
+
+
+def inject_global_theme(dark_mode: bool = False) -> None:
+    """Inject the unified UP Police Executive CSS and fixed live-clock footer."""
+    t = get_theme_tokens(dark_mode)
+    st.markdown(
+        f"""
+        <style>
+        /* === Base Canvas & Typography === */
+        .stApp, .main {{
+            background-color: {t["app_bg"]} !important;
+            color: {t["text_primary"]} !important;
+            font-family: 'Noto Sans Devanagari', 'Noto Sans', 'Mangal', 'Segoe UI', Tahoma, sans-serif !important;
+        }}
+        .main p, .main label, .main li, .main span:not([style*="color"]) {{
+            color: {t["text_primary"]} !important;
+        }}
+        h1, h2:not([style*="color"]), h3:not([style*="color"]), h4, h5, h6 {{
+            color: {t["text_primary"]} !important;
+            font-weight: 700 !important;
+            letter-spacing: -0.01em;
+        }}
+        #MainMenu, footer {{
+            visibility: hidden !important;
+            display: none !important;
+        }}
+        [data-testid="stHeader"], .stAppHeader {{
+            background: transparent !important;
+            height: 2.5rem !important;
+            min-height: 2.5rem !important;
+        }}
+
+        /* === Main Container Card === */
+        .block-container {{
+            padding: 1.4rem 1.8rem 3.5rem 1.8rem !important;
+            max-width: 97% !important;
+            margin-top: 10px !important;
+            margin-bottom: 38px !important;
+            border: 1px solid {t["border"]} !important;
+            border-top: 4px solid {t["gold"]} !important;
+            border-radius: 14px !important;
+            background-color: {t["surface"]} !important;
+            box-shadow: {t["shadow"]} !important;
+        }}
+
+        /* === Sidebar Navigation === */
+        section[data-testid="stSidebar"] {{
+            min-width: 285px !important;
+            background-color: {t["sidebar_bg"]} !important;
+            border-right: 2px solid {t["gold"]} !important;
+        }}
+        section[data-testid="stSidebar"] h1,
+        section[data-testid="stSidebar"] h2,
+        section[data-testid="stSidebar"] h3,
+        section[data-testid="stSidebar"] p,
+        section[data-testid="stSidebar"] label,
+        section[data-testid="stSidebar"] span {{
+            color: {t["sidebar_text"]} !important;
+        }}
+        section[data-testid="stSidebar"] button[kind="secondary"] {{
+            background-color: rgba(255, 255, 255, 0.06) !important;
+            color: #E2E8F0 !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            border-radius: 8px !important;
+            text-align: left !important;
+            font-weight: 500 !important;
+            transition: all 0.18s ease !important;
+        }}
+        section[data-testid="stSidebar"] button[kind="secondary"]:hover {{
+            background-color: rgba(197, 155, 39, 0.18) !important;
+            border-color: {t["gold"]} !important;
+            color: #FFFFFF !important;
+        }}
+        section[data-testid="stSidebar"] button[kind="primary"] {{
+            background: linear-gradient(90deg, {t["gold"]} 0%, #DFB943 100%) !important;
+            color: #0B1F3A !important;
+            border: 1px solid {t["gold"]} !important;
+            border-radius: 8px !important;
+            font-weight: 800 !important;
+            box-shadow: 0 2px 8px rgba(197, 155, 39, 0.32) !important;
+        }}
+        section[data-testid="stSidebar"] button[kind="primary"] p,
+        section[data-testid="stSidebar"] button[kind="primary"] span {{
+            color: #0B1F3A !important;
+            font-weight: 800 !important;
+        }}
+
+        /* === Primary & Secondary Buttons === */
+        .main .stButton > button {{
+            background-color: {t["navy"]} !important;
+            color: #FFFFFF !important;
+            border: 1px solid {t["navy_light"]} !important;
+            border-radius: 8px !important;
+            font-weight: 600 !important;
+            padding: 0.4rem 1.05rem !important;
+            font-size: 15px !important;
+            transition: all 0.15s ease !important;
+        }}
+        .main .stButton > button p,
+        .main .stButton > button span {{
+            color: #FFFFFF !important;
+        }}
+        .main .stButton > button:hover {{
+            background-color: {t["navy_light"]} !important;
+            border-color: {t["gold"]} !important;
+            transform: translateY(-1px);
+        }}
+        .main .stDownloadButton > button {{
+            background-color: #0D9488 !important;
+            color: #FFFFFF !important;
+            border: 1px solid #0F766E !important;
+            border-radius: 8px !important;
+            font-weight: 600 !important;
+        }}
+        .main .stDownloadButton > button p,
+        .main .stDownloadButton > button span {{
+            color: #FFFFFF !important;
+        }}
+
+        /* === Inputs, Selects & Forms === */
+        .stTextInput input, .stNumberInput input, .stTextArea textarea,
+        .stDateInput input, .stTimeInput input {{
+            border: 1px solid {t["input_border"]} !important;
+            background-color: {t["input_bg"]} !important;
+            color: {t["text_primary"]} !important;
+            border-radius: 8px !important;
+        }}
+        .stSelectbox > div > div, .stMultiSelect > div > div {{
+            border: 1px solid {t["input_border"]} !important;
+            background-color: {t["input_bg"]} !important;
+            color: {t["text_primary"]} !important;
+            border-radius: 8px !important;
+        }}
+        [data-testid="stForm"] {{
+            background-color: {t["surface_alt"]} !important;
+            border: 1px solid {t["border"]} !important;
+            border-radius: 12px !important;
+            padding: 1rem !important;
+        }}
+
+        /* === DataFrames & Tables === */
+        [data-testid="stDataFrame"], [data-testid="stTable"], .stDataFrame {{
+            background-color: {t["surface"]} !important;
+            border: 1px solid {t["border"]} !important;
+            border-radius: 10px !important;
+            overflow: hidden !important;
+        }}
+
+        /* === Tabs === */
+        .stTabs [data-baseweb="tab-list"] {{
+            background-color: {t["surface_alt"]} !important;
+            border-bottom: 2px solid {t["border"]} !important;
+            border-radius: 10px 10px 0 0 !important;
+            padding: 4px 8px 0 8px !important;
+            gap: 6px !important;
+        }}
+        .stTabs [data-baseweb="tab-list"] button {{
+            color: {t["text_secondary"]} !important;
+            font-size: 14.5px !important;
+            font-weight: 600 !important;
+            padding: 8px 14px !important;
+            border-radius: 8px 8px 0 0 !important;
+        }}
+        .stTabs [data-baseweb="tab-list"] button[aria-selected="true"] {{
+            color: {t["navy"]} !important;
+            background-color: {t["surface"]} !important;
+            border-bottom: 3px solid {t["gold"]} !important;
+            font-weight: 700 !important;
+        }}
+
+        /* === Custom Executive Components === */
+        .portal-header-banner {{
+            background: linear-gradient(135deg, #0B1F3A 0%, #16355E 100%);
+            border-radius: 12px;
+            padding: 14px 20px;
+            border-left: 6px solid #C59B27;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            box-shadow: 0 3px 12px rgba(11, 31, 58, 0.16);
+            margin-bottom: 6px;
+        }}
+        .portal-header-title {{
+            color: #FFFFFF !important;
+            font-size: 20px;
+            font-weight: 800;
+            margin: 0;
+            line-height: 1.3;
+        }}
+        .portal-header-sub {{
+            color: #CBD5E1 !important;
+            font-size: 13px;
+            margin-top: 2px;
+        }}
+        .portal-role-badge {{
+            background-color: rgba(197, 155, 39, 0.2);
+            color: #FDE68A !important;
+            border: 1px solid #C59B27;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+        }}
+
+        .kpi-card {{
+            background-color: {t["surface"]};
+            border: 1px solid {t["border"]};
+            border-radius: 12px;
+            padding: 14px 16px;
+            box-shadow: 0 2px 8px rgba(11, 31, 58, 0.05);
+            margin-bottom: 8px;
+        }}
+        .kpi-label {{
+            font-size: 13px;
+            font-weight: 600;
+            color: {t["text_secondary"]} !important;
+            margin-bottom: 4px;
+        }}
+        .kpi-value {{
+            font-size: 26px;
+            font-weight: 800;
+            color: {t["text_primary"]} !important;
+            line-height: 1.15;
+        }}
+        .kpi-sub {{
+            font-size: 12px;
+            color: {t["text_secondary"]} !important;
+            margin-top: 4px;
+        }}
+
+        .metric-card {{
+            background-color: {t["surface"]} !important;
+            border: 1px solid {t["border"]} !important;
+            border-left: 5px solid {t["navy"]} !important;
+            border-radius: 10px;
+            padding: 14px;
+            text-align: center;
+            margin-bottom: 10px;
+        }}
+
+        .available-counter {{
+            background: linear-gradient(135deg, #0B1F3A 0%, #16355E 100%);
+            color: #FFFFFF !important;
+            border-radius: 10px;
+            padding: 12px 18px;
+            margin: 8px 0 12px 0;
+            font-size: 16px;
+            font-weight: 700;
+            text-align: center;
+            border: 1px solid #C59B27;
+            box-shadow: 0 2px 10px rgba(11, 31, 58, 0.14);
+        }}
+        .available-counter span {{
+            color: #FDE047 !important;
+            font-size: 21px;
+            font-weight: 800;
+        }}
+
+        .section-title-bar {{
+            border-left: 5px solid {t["gold"]};
+            padding: 4px 0 4px 12px;
+            margin: 4px 0 10px 0;
+        }}
+        .section-title-bar h3 {{
+            margin: 0 !important;
+            font-size: 19px !important;
+            color: {t["text_primary"]} !important;
+        }}
+        .section-title-bar p {{
+            margin: 2px 0 0 0 !important;
+            font-size: 13px !important;
+            color: {t["text_secondary"]} !important;
+        }}
+
+        /* === Compact Vertical Rhythm === */
+        div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"] {{
+            margin-bottom: 0.3rem !important;
+        }}
+        div[data-testid="stVerticalBlockBorderWrapper"] {{
+            gap: 0.35rem !important;
+        }}
+        hr {{
+            margin: 0.55rem 0 !important;
+            border-color: {t["border"]} !important;
+        }}
+        div[data-testid="stMarkdownContainer"] p {{
+            margin-bottom: 0.28rem !important;
+        }}
+        div[data-testid="stVerticalBlock"] {{
+            gap: 0.45rem !important;
+        }}
+
+        /* === Manual Duty vs Leave Feeding Tab Accents === */
+        div[data-testid="stElementContainer"]:has(> div.th-cat-tabs-marker) + div[data-testid="stElementContainer"]
+            div[data-baseweb="tab-list"] button:nth-child(1) *,
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(div.th-cat-tabs-marker) + div
+            div[data-baseweb="tab-list"] button:nth-child(1) * {{
+            color: #0D9488 !important;
+            font-weight: 800 !important;
+            font-size: 1.02rem !important;
+        }}
+        div[data-testid="stElementContainer"]:has(> div.th-cat-tabs-marker) + div[data-testid="stElementContainer"]
+            div[data-baseweb="tab-list"] button:nth-child(2) *,
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(div.th-cat-tabs-marker) + div
+            div[data-baseweb="tab-list"] button:nth-child(2) * {{
+            color: #D97706 !important;
+            font-weight: 800 !important;
+            font-size: 1.02rem !important;
+        }}
+
+        /* === Fixed Live Status Footer (Replaces <marquee>) === */
+        .up-police-footer {{
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 32px;
+            background: linear-gradient(90deg, #0B1F3A 0%, #16355E 50%, #0B1F3A 100%);
+            border-top: 2px solid #C59B27;
+            z-index: 99999;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 22px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #F8FAFC !important;
+            box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.2);
+        }}
+        .up-police-footer span {{
+            color: #FDE68A !important;
+        }}
+        </style>
+        <div class="up-police-footer">
+            <div>🚓 <span>झांसी पुलिस, उत्तर प्रदेश</span> &nbsp;|&nbsp; दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग पोर्टल</div>
+            <div>📅 <span id="live-clock-date">...</span> &nbsp;|&nbsp; ⏰ <span id="live-clock-time">00:00:00</span></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    components.html(
+        """
+        <script>
+            (function() {
+                var hindiDays = ['रविवार','सोमवार','मंगलवार','बुधवार','गुरुवार','शुक्रवार','शनिवार'];
+                function padZ(n) { return n < 10 ? '0' + n : '' + n; }
+                function tick() {
+                    try {
+                        var now  = new Date();
+                        var dd   = padZ(now.getDate());
+                        var mm   = padZ(now.getMonth() + 1);
+                        var yyyy = now.getFullYear();
+                        var day  = hindiDays[now.getDay()];
+                        var hh   = padZ(now.getHours());
+                        var mi   = padZ(now.getMinutes());
+                        var ss   = padZ(now.getSeconds());
+                        var pDoc = window.parent.document;
+                        var dateEl = pDoc.getElementById('live-clock-date');
+                        var timeEl = pDoc.getElementById('live-clock-time');
+                        if (dateEl) dateEl.textContent = dd + '-' + mm + '-' + yyyy + ' | ' + day;
+                        if (timeEl) timeEl.textContent = hh + ':' + mi + ':' + ss;
+                    } catch (e) {}
+                }
+                tick();
+                setInterval(tick, 1000);
+            })();
+        </script>
+        """,
+        height=0,
+    )
+
+
+def render_portal_header(title_text: str, role_badge: str, scope_subtitle: str = "") -> None:
+    """Render the top Navy-Gold command banner."""
+    safe_title = html.escape(title_text)
+    safe_badge = html.escape(role_badge)
+    sub_html = (
+        f"<div class='portal-header-sub'>{html.escape(scope_subtitle)}</div>"
+        if scope_subtitle
+        else ""
+    )
+    st.markdown(
+        f"""
+        <div class="portal-header-banner">
+            <div>
+                <div class="portal-header-title">{safe_title}</div>
+                {sub_html}
+            </div>
+            <div class="portal-role-badge">{safe_badge}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_kpi_strip(cards: list[dict]) -> None:
+    """
+    Render a responsive row of executive KPI cards.
+    Each card dict: {label, value, sub (optional), accent (navy|teal|blue|amber|purple|crimson|gold)}.
+    """
+    if not cards:
+        return
+    cols = st.columns(len(cards))
+    for col, card in zip(cols, cards):
+        accent_key = card.get("accent", "navy")
+        accent_hex, _ = SEMANTIC_COLORS.get(accent_key, SEMANTIC_COLORS["navy"])
+        label = html.escape(str(card.get("label", "")))
+        value = html.escape(str(card.get("value", "0")))
+        sub = html.escape(str(card.get("sub", "")))
+        sub_html = f"<div class='kpi-sub'>{sub}</div>" if sub else ""
+        with col:
+            st.markdown(
+                f"""
+                <div class="kpi-card" style="border-left: 5px solid {accent_hex};">
+                    <div class="kpi-label">{label}</div>
+                    <div class="kpi-value" style="color: {accent_hex} !important;">{value}</div>
+                    {sub_html}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+def render_section_header(title: str, subtitle: str = "") -> None:
+    """Render a consistent section header with gold left accent."""
+    sub_html = f"<p>{html.escape(subtitle)}</p>" if subtitle else ""
+    st.markdown(
+        f"""
+        <div class="section-title-bar">
+            <h3>{html.escape(title)}</h3>
+            {sub_html}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_status_pill(text: str, variant: str = "blue") -> str:
+    """Return HTML for a compact semantic status badge."""
+    fg, bg = SEMANTIC_COLORS.get(variant, SEMANTIC_COLORS["blue"])
+    return (
+        f"<span style='display:inline-block; background:{bg}; color:{fg}; "
+        f"border:1px solid {fg}; border-radius:999px; padding:2px 10px; "
+        f"font-size:12px; font-weight:700;'>{html.escape(text)}</span>"
+    )
