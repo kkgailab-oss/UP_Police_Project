@@ -94,12 +94,11 @@ warnings.filterwarnings("ignore", category=UserWarning)
 warnings.filterwarnings("ignore", category=FutureWarning)
  
 def toggle_all_selection():
-    if 'select_all_state' not in st.session_state:
-        st.session_state.select_all_state = True
-    st.session_state.select_all_state = not st.session_state.select_all_state
-    for key in st.session_state.keys():
+    target_state = bool(st.session_state.get("master_select_all", True))
+    st.session_state.select_all_state = target_state
+    for key in list(st.session_state.keys()):
         if key.startswith("th_chk_pno_"):
-            st.session_state[key] = st.session_state.select_all_state
+            st.session_state[key] = target_state
  
 # ✅ FIX 1: PNO normalize — "231091828.0" → "231091828"
 def norm_pno(v):
@@ -5881,6 +5880,8 @@ else:
  
                             if 'select_all_state' not in st.session_state:
                                 st.session_state.select_all_state = True
+                            if 'master_select_all' not in st.session_state:
+                                st.session_state.master_select_all = True
                             st.checkbox(
                                 "✅ सभी पदों के कर्मियों का चयन करें (All Select/Deselect)",
                                 key="master_select_all",
