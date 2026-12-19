@@ -9,7 +9,6 @@ os.environ['TZ'] = 'Asia/Kolkata'
 if hasattr(time, 'tzset'):
     time.tzset()
 # तृतीय-पक्षीय महत्वपूर्ण लाइब्रेरीज़
-from numpy import long
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
@@ -23,8 +22,6 @@ from special_duty_utils import (
     parse_duty_time_range,
     duty_ranges_overlap,
 )
-import auth_helpers
-print(auth_helpers.__file__)
 from auth_helpers import (
     verify_login, change_user_password, get_district_list,
     get_circle_list, get_thana_list, get_all_thanas_across_districts,
@@ -61,7 +58,6 @@ def norm_pno(v):
         return str(int(float(s)))
     except Exception:
         return s
-    import re as _re_busy_shared
 
 def get_busy_employee_map(thana_list, target_date, conn=None):
     import re as _re_busy_shared
@@ -1677,7 +1673,7 @@ def cancel_upcoming_weekly_off_if_needed(thana_name, pno_number, from_date):
 # चरण 1: पोर्टल पेज कॉन्फ़िगरेशन
 # =============================================================================
 st.set_page_config(
-    page_title="जिला पुलिस डेली ड्यूटी पोर्टल - बलरामपुर",
+    page_title="दैनिक ड्यूटी पोर्टल - झांसी पुलिस, उत्तर प्रदेश",
     page_icon="🚓",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -1851,7 +1847,7 @@ st.markdown("""
                   style="color:#FFD700; font-weight:bold; font-size:14px;
                          font-family:'Noto Sans','Mangal','Segoe UI',Tahoma,sans-serif;">
             📅 <span id="live-clock-date">...</span> &nbsp;|&nbsp; ⏰ <span id="live-clock-time">00:00:00</span>
-            &nbsp;&nbsp;&nbsp;&nbsp; 🚓 developed by Balrampur Police 🚓
+            &nbsp;&nbsp;&nbsp;&nbsp; 🚓 झांसी पुलिस, उत्तर प्रदेश 🚓
         </marquee>
     </div>
     """, unsafe_allow_html=True)
@@ -2165,65 +2161,14 @@ DUTY_TYPES = [
 DESIGNATED_DUTY_TYPES = ["कार्यालय ड्यूटी", "अन्य ड्यूटी"]
 DESIGNATED_DUTY_TYPE_OPTIONS = ["-- लागू नहीं (सामान्य ड्यूटी हेतु) --"] + DESIGNATED_DUTY_TYPES
  
-USER_CREDENTIALS = {
-    "hq_master":  "hq@123",
-    "9454403019": "thana@3019",
-    "9454403020": "thana@3020",
-    "9454404895": "thana@4895",
-    "9454403022": "thana@3022",
-    "9454403025": "thana@3025",
-    "9454403023": "thana@3023",
-    "9454403026": "thana@3026",
-    "9454403030": "thana@3030",
-    "9454403021": "thana@3021",
-    "9454403024": "thana@3024",
-    "9454403027": "thana@3027",
-    "9454403031": "thana@3031",
-    "7317724235": "thana@4235",
-    "9454403028": "thana@3028",
-    "7398638787": "thana@8787",
-    "9454403039": "thana@3039",
-    "9454402345": "thana@2345",
-    "7839855506": "thana@5506",
-    "7839855004": "thana@5004"
-}
- 
-THANA_MAPPING = {
-    "9454403019": "कोतवाली नगर",
-    "9454403020": "कोतवाली देहात",
-    "9454404895": "महिला थाना",
-    "9454403022": "गौरा चौराहा",
-    "9454403025": "ललिया",
-    "9454403023": "हरैया",
-    "9454403026": "महाराजगंज",
-    "9454403030": "तुलसीपुर",
-    "9454403021": "गैसड़ी",
-    "9454403024": "कोतवाली जरवा",
-    "9454403027": "पचपेड़वा",
-    "9454403031": "उतरौला",
-    "7317724235": "श्रीदत्तगंज",
-    "7398638787": "गैड़ास बुजुर्ग",
-    "9454403028": "रेहरा बाज़ार",
-    "9454403039": "सादुल्लानगर",
-    "9454402345": "रिजर्व पुलिस लाइन",
-    "7839855506": "ए0एच0टी0 थाना",
-    "7839855004": "साइबर क्राइम थाना"
-}
+# ✅ सभी यूज़र क्रेडेंशियल, थाना व सर्किल मैपिंग अब MySQL (portal_users / thanas / circles) से आती हैं।
+USER_CREDENTIALS = {}
 
-# ✅ नई सुविधा: सर्किल कार्यालय लॉगिन — हर सर्किल की अपनी यूज़र आई0डी0/पासवर्ड
-CIRCLE_CREDENTIALS = {
-    "circle_nagar": "circle@1001",
-    "circle_lalia": "circle@1002",
-    "circle_tulsipur": "circle@1003",
-    "circle_utraula": "circle@1004"
-}
+THANA_MAPPING = {}
 
-CIRCLE_MAPPING = {
-    "circle_nagar": "सर्किल नगर",
-    "circle_lalia": "सर्किल ललिया",
-    "circle_tulsipur": "सर्किल तुलसीपुर",
-    "circle_utraula": "सर्किल उतरौला"
-}
+CIRCLE_CREDENTIALS = {}
+
+CIRCLE_MAPPING = {}
  
 # =============================================================================
 # चरण 4: स्टेट मैनेजमेंट
@@ -2276,8 +2221,8 @@ if not st.session_state.logged_in:
         st.session_state.hierarchy_direct_login = False
 
     with col_center:
-        st.markdown("<h1 style='color:#002147; margin-bottom:5px; text-align:center; font-size: 32px;'>🚨 जनपद बलरामपुर पुलिस, उत्तर प्रदेश</h1>", unsafe_allow_html=True)
-        st.markdown("<h3 style='margin-top:0; color:#000000; text-align:center; margin-bottom:30px; font-size: 18px;'>दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग वेब पोर्टल</h3>", unsafe_allow_html=True)
+        st.markdown("<h1 style='color:#002147; margin-bottom:5px; text-align:center; font-size: 32px;'>🚨 झांसी पुलिस, उत्तर प्रदेश</h1>", unsafe_allow_html=True)
+        st.markdown("<h3 style='margin-top:0; color:#000000; text-align:center; margin-bottom:30px; font-size: 18px;'>दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग वेब पोर्टल (झांसी परिक्षेत्र)</h3>", unsafe_allow_html=True)
 
         with st.container(border=True):
             # =====================================================================
@@ -2321,7 +2266,7 @@ if not st.session_state.logged_in:
                     st.rerun()
                 st.markdown("<br>", unsafe_allow_html=True)
                 username_input = st.text_input(
-                    "👤 यूज़रनेम", placeholder="जैसे district_bahraich / range_devipatan / zone_gorakhpur",
+                    "👤 यूज़रनेम", placeholder="जैसे district_jhansi / range_jhansi / zone_kanpur",
                     key="hierarchy_login_username"
                 )
                 password_input = st.text_input(
@@ -2480,13 +2425,13 @@ else:
         # अपने जनपद/परिक्षेत्र/जोन/थाने का नाम दिखेगा — "बलरामपुर पुलिस पोर्टल"
         # शब्द नहीं आएगा। नीचे मार्की (स्क्रॉलिंग पट्टी) जान-बूझकर नहीं बदली गई।
         if st.session_state.user_role == "hq_master":
-            portal_header_text = "🚓बलरामपुर पुलिस ड्यूटी पोर्टल यू0पी0"
+            portal_header_text = "🚓 झांसी पुलिस, उत्तर प्रदेश — ड्यूटी पोर्टल"
         elif st.session_state.get("hierarchy_role") in ("district_hq", "range_hq", "zone_hq"):
             portal_header_text = f"🚓{st.session_state.hierarchy_scope_name} पुलिस ड्यूटी पोर्टल"
         elif st.session_state.user_role in CIRCLE_MAPPING:
             portal_header_text = f"🚓{CIRCLE_MAPPING.get(st.session_state.user_role, '')} पुलिस ड्यूटी पोर्टल"
         else:
-            _header_district = st.session_state.get("assigned_district_from_db") or "बलरामपुर"
+            _header_district = st.session_state.get("assigned_district_from_db") or "झांसी"
             _header_thana = (
                 st.session_state.get("assigned_thana_from_db")
                 or THANA_MAPPING.get(st.session_state.user_role, "")
@@ -2618,7 +2563,7 @@ else:
 
                     st.caption(f"🕒 अंतिम अपडेट: {datetime.now().strftime('%d-%m-%Y %H:%M:%S')}")
                     render_unified_duty_summary_table(
-                        header_title=f"📊 जनपद बलरामपुर — ड्यूटी सारांश दिनांक {hq_summary_view_date.strftime('%d-%m-%Y')}",
+                        header_title=f"📊 झांसी परिक्षेत्र पुलिस — ड्यूटी सारांश दिनांक {hq_summary_view_date.strftime('%d-%m-%Y')}",
                         df_busy=df_hq_all, rank_col_busy='rank_name',
                         df_all_emp=df_hq_rem_emp, rank_col_emp='designation',
                         df_available_emp=df_hq_rem_available, rank_col_avail='designation'
@@ -2803,7 +2748,7 @@ else:
                             conn,
                             (THANA_LIST if target_track_thana == "जनपद के सभी थाने" else [target_track_thana]),
                             target_track_date, target_track_duty,
-                            "जनपद बलरामपुर", target_track_thana,
+                            "झांसी परिक्षेत्र पुलिस", target_track_thana,
                             ("के समस्त थानों का संयुक्त" if target_track_thana == "जनपद के सभी थाने" else f" {target_track_thana}"),
                             "hq"
                         )
@@ -3064,7 +3009,7 @@ else:
                 else:
                     df_master_view = st.session_state.search_results_df
                     if st.session_state.executed_thana_search == "जनपद के सभी थाने" and not src_pno and not src_name:
-                        st.markdown("### 📊 जनपद बलरामपुर - थानावार एवं पदवार कर्मी वर्गीकरण मैट्रिक्स")
+                        st.markdown("### 📊 झांसी परिक्षेत्र पुलिस - थानावार एवं पदवार कर्मी वर्गीकरण मैट्रिक्स")
                         crosstab_df = pd.crosstab(df_master_view['थाना'], df_master_view['पदनाम'], margins=True, margins_name='कुल बल / कर्मी')
                         st.dataframe(crosstab_df, use_container_width=True)
                         st.markdown("<hr style='border-top: 1px dashed #002147;'>", unsafe_allow_html=True)
@@ -3419,7 +3364,7 @@ else:
                         conn_hq_special_view.close()
                 # --- HQ Tab 7: साप्ताहिक अवकाश (जनपद स्तर, सभी थाने) ---
         elif hq_selected_nav == "tab7":
-            st.markdown("### 🗓️ जनपद बलरामपुर - साप्ताहिक अवकाश (सभी थाने)")
+            st.markdown("### 🗓️ झांसी परिक्षेत्र पुलिस - साप्ताहिक अवकाश (सभी थाने)")
             st.caption(
                 "ℹ️ जब भी किसी कर्मी की मैनुअल/ऑटो/विशेष ड्यूटी लगती है (अवकाश/गैर हाजिर/निलम्बित को छोड़कर), "
                 "उसकी ड्यूटी-तिथि से अगले 7वें दिन को यहाँ साप्ताहिक अवकाश के रूप में दिखाया जाता है।"
@@ -3493,12 +3438,11 @@ else:
                     st.error(f"साप्ताहिक अवकाश लोड त्रुटि: {e_hq_wo}")
                     if conn_hq_wo.is_connected():
                         conn_hq_wo.close()
-                        # --- HQ Tab 8: यूज़र लॉगिन/पासवर्ड प्रबंधन (बलरामपुर के थानों को छोड़कर) ---
+                        # --- HQ Tab 8: यूज़र लॉगिन/पासवर्ड प्रबंधन (सभी परिक्षेत्र/जनपद/सर्किल/थाना यूज़र) ---
         elif hq_selected_nav == "tab8":
             st.markdown("### 🔑 यूज़र लॉगिन/पासवर्ड प्रबंधन")
             st.info(
-                "ℹ️ यहाँ बलरामपुर जनपद के थानों को छोड़कर बाकी सभी (नए जनपद के थाना/सर्किल/जनपद-HQ/"
-                "परिक्षेत्र/जोन) यूज़र दिखेंगे। असली पासवर्ड कहीं भी सेव नहीं होता — यहाँ से सिर्फ "
+                "ℹ️ यहाँ सभी थाना/सर्किल/जनपद-HQ/परिक्षेत्र/जोन यूज़र दिखेंगे। असली पासवर्ड कहीं भी सेव नहीं होता — यहाँ से सिर्फ "
                 "नया अस्थायी पासवर्ड जनरेट किया जा सकता है, जो अगली बार लॉगिन करते ही यूज़र को खुद "
                 "बदलना होगा (जैसा 'पहली बार लॉगिन' पर होता है)।"
             )
@@ -3520,7 +3464,7 @@ else:
                         LEFT JOIN districts d ON pu.district_id = d.id
                         LEFT JOIN ranges r ON pu.range_id = r.id
                         LEFT JOIN zones z ON pu.zone_id = z.id
-                        WHERE NOT (pu.role = 'thana' AND dt.district_name = 'बलरामपुर')
+                        WHERE pu.role != 'hq'
                         ORDER BY pu.role, pu.username
                     """
                     df_portal_users = pd.read_sql(q_portal_users, conn_pu)

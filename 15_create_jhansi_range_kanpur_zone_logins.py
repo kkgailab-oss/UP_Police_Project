@@ -1,9 +1,10 @@
 """
-यह स्क्रिप्ट 3 परिक्षेत्र (देवीपाटन, बस्ती, गोरखपुर) और 1 जोन (गोरखपुर जोन) के लिए
-व्यू-ओनली फिक्स्ड-यूज़रनेम लॉगिन बनाती है। डैशबोर्ड और लॉगिन-कोड App.py में पहले से
-बना हुआ है (जनपद-HQ जैसा ही जनरिक कोड) — इसलिए सिर्फ DB में यूज़र बनाना काफ़ी है।
+15_create_jhansi_range_kanpur_zone_logins.py
 
-चलाएँ: python 09_create_range_zone_logins.py
+झांसी परिक्षेत्र (range_jhansi) और कानपुर जोन (zone_kanpur) के लिए
+व्यू-ओनली फिक्स्ड-यूज़रनेम लॉगिन बनाता है।
+
+चलाएँ: python 15_create_jhansi_range_kanpur_zone_logins.py
 """
 
 import random
@@ -17,19 +18,15 @@ DB_USER = DBConfig.DB_USER
 DB_PASS = DBConfig.DB_PASS
 DB_NAME = DBConfig.DB_NAME
 
-# ✅ फिक्स्ड यूज़रनेम मैपिंग — परिक्षेत्र
 RANGE_USERNAME_MAP = {
-    "देवीपाटन परिक्षेत्र": "range_devipatan",
-    "बस्ती परिक्षेत्र": "range_basti",
-    "गोरखपुर परिक्षेत्र": "range_gorakhpur",
+    "झांसी परिक्षेत्र": "range_jhansi",
 }
 
-# ✅ फिक्स्ड यूज़रनेम मैपिंग — जोन
 ZONE_USERNAME_MAP = {
-    "गोरखपुर जोन": "zone_gorakhpur",
+    "कानपुर जोन": "zone_kanpur",
 }
 
-OUTPUT_EXCEL = "credentials_range_zone.xlsx"
+OUTPUT_EXCEL = "credentials_jhansi_range_zone.xlsx"
 
 
 def hash_pw(plain_password: str) -> str:
@@ -46,12 +43,11 @@ def main():
 
     credentials_rows = []
 
-    # ---- 1) परिक्षेत्र लॉगिन ----
     for range_name, username in RANGE_USERNAME_MAP.items():
         cursor.execute("SELECT id FROM ranges WHERE range_name = %s", (range_name,))
         row = cursor.fetchone()
         if row is None:
-            print(f"⚠️ परिक्षेत्र '{range_name}' DB में नहीं मिली — छोड़ा गया।")
+            print(f"⚠️ परिक्षेत्र '{range_name}' DB में नहीं मिली — पहले 13_setup_jhansi_range_only.sql चलाएँ।")
             continue
         range_id = row[0]
 
@@ -69,20 +65,18 @@ def main():
         )
         conn.commit()
         print(f"✅ परिक्षेत्र लॉगिन बना: {username}  ({range_name})")
-
         credentials_rows.append({
             "स्तर": "परिक्षेत्र",
             "नाम": range_name,
             "यूज़रनेम": username,
-            "डिफ़ॉल्ट (वन-टाइम) पासवर्ड": one_time_password
+            "डिफ़ॉल्ट (वन-टाइम) पासवर्ड": one_time_password,
         })
 
-    # ---- 2) जोन लॉगिन ----
     for zone_name, username in ZONE_USERNAME_MAP.items():
         cursor.execute("SELECT id FROM zones WHERE zone_name = %s", (zone_name,))
         row = cursor.fetchone()
         if row is None:
-            print(f"⚠️ जोन '{zone_name}' DB में नहीं मिला — छोड़ा गया।")
+            print(f"⚠️ जोन '{zone_name}' DB में नहीं मिला — पहले 13_setup_jhansi_range_only.sql चलाएँ।")
             continue
         zone_id = row[0]
 
@@ -100,12 +94,11 @@ def main():
         )
         conn.commit()
         print(f"✅ जोन लॉगिन बना: {username}  ({zone_name})")
-
         credentials_rows.append({
             "स्तर": "जोन",
             "नाम": zone_name,
             "यूज़रनेम": username,
-            "डिफ़ॉल्ट (वन-टाइम) पासवर्ड": one_time_password
+            "डिफ़ॉल्ट (वन-टाइम) पासवर्ड": one_time_password,
         })
 
     cursor.close()
@@ -113,7 +106,7 @@ def main():
 
     if credentials_rows:
         pd.DataFrame(credentials_rows).to_excel(OUTPUT_EXCEL, index=False)
-        print(f"\n📄 क्रेडेंशियल्स फाइल तैयार: {OUTPUT_EXCEL}")
+        print(f"\n📄 क्रेडेंशियल्स फ़ाइल तैयार: {OUTPUT_EXCEL}")
     else:
         print("\nℹ️ कोई नया लॉगिन नहीं बना (सब पहले से मौजूद थे)।")
 
