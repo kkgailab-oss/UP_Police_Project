@@ -23,15 +23,21 @@ from special_duty_utils import (
     duty_ranges_overlap,
 )
 from auth_helpers import (
+    _get_conn as _get_pooled_conn,
     verify_login, change_user_password, get_district_list,
-    get_circle_list, get_thana_list, get_all_thanas_across_districts,
-    get_thanas_for_district_hq, get_thanas_for_range_hq, get_thanas_for_zone_hq,
-    get_districts_for_range, get_districts_for_zone,
-    get_ranges_for_zone, is_range_functional
+    get_circle_list as _raw_get_circle_list,
+    get_thana_list as _raw_get_thana_list,
+    get_all_thanas_across_districts,
+    get_thanas_for_district_hq as _raw_get_thanas_for_district_hq,
+    get_thanas_for_range_hq as _raw_get_thanas_for_range_hq,
+    get_thanas_for_zone_hq as _raw_get_thanas_for_zone_hq,
+    get_districts_for_range as _raw_get_districts_for_range,
+    get_districts_for_zone as _raw_get_districts_for_zone,
+    get_ranges_for_zone as _raw_get_ranges_for_zone,
+    is_range_functional as _raw_is_range_functional,
 )
 
-# ✅ नई सुविधा: मास्टर सूचियाँ (थाना/जनपद) व्यावहारिक रूप से नहीं बदलतीं —
-# इन्हें 10 मिनट के लिए कैश करना सुरक्षित है, ड्यूटी डेटा पर कोई असर नहीं
+# ✅ मास्टर व हायरार्की सूचियाँ कैश की गई हैं ताकि पेज व ड्रॉपडाउन तेज़ी से खुलें (UI/स्टाइल में कोई बदलाव नहीं)
 @st.cache_data(ttl=600)
 def get_cached_thana_list():
     return get_all_thanas_across_districts()
@@ -39,6 +45,42 @@ def get_cached_thana_list():
 @st.cache_data(ttl=600)
 def get_cached_district_list():
     return get_district_list()
+
+@st.cache_data(ttl=600)
+def get_circle_list(district_name: str):
+    return _raw_get_circle_list(district_name)
+
+@st.cache_data(ttl=600)
+def get_thana_list(district_name: str, circle_name: str):
+    return _raw_get_thana_list(district_name, circle_name)
+
+@st.cache_data(ttl=600)
+def get_thanas_for_district_hq(district_name: str):
+    return _raw_get_thanas_for_district_hq(district_name)
+
+@st.cache_data(ttl=600)
+def get_thanas_for_range_hq(range_name: str):
+    return _raw_get_thanas_for_range_hq(range_name)
+
+@st.cache_data(ttl=600)
+def get_thanas_for_zone_hq(zone_name: str):
+    return _raw_get_thanas_for_zone_hq(zone_name)
+
+@st.cache_data(ttl=600)
+def get_districts_for_range(range_name: str):
+    return _raw_get_districts_for_range(range_name)
+
+@st.cache_data(ttl=600)
+def get_districts_for_zone(zone_name: str):
+    return _raw_get_districts_for_zone(zone_name)
+
+@st.cache_data(ttl=600)
+def get_ranges_for_zone(zone_name: str):
+    return _raw_get_ranges_for_zone(zone_name)
+
+@st.cache_data(ttl=600)
+def is_range_functional(range_name: str) -> bool:
+    return _raw_is_range_functional(range_name)
 
 warnings.filterwarnings("ignore", category=UserWarning)
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -1884,16 +1926,7 @@ components.html("""
 # =============================================================================
 def get_db_connection():
     try:
-        connection = mysql.connector.connect(
-            host=DBConfig.host(),
-            port=DBConfig.port(),
-            user=DBConfig.user(),
-            password=DBConfig.password(),
-            database=DBConfig.database(),
-            charset='utf8mb4',
-            use_unicode=True
-        )
-        return connection
+        return _get_pooled_conn()
     except Error as e:
         st.error(f"⚠️ डेटाबेस क्रिटिकल एरर: कनेक्शन स्थापित नहीं हो सका। विवरण: {e}")
         return None

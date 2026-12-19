@@ -13,18 +13,45 @@ hardcoded Python डिक्शनरी की जगह अब यही DB �
 
 import bcrypt
 import mysql.connector
+from mysql.connector import pooling
 from config_db import DBConfig
 
+_POOL = None
+_POOL_KEY = None
+
+
 def _get_conn():
-    return mysql.connector.connect(
-        host=DBConfig.host(),
-        port=DBConfig.port(),
-        user=DBConfig.user(),
-        password=DBConfig.password(),
-        database=DBConfig.database(),
-        charset="utf8mb4",
-        use_unicode=True,
-    )
+    global _POOL, _POOL_KEY
+    key = (DBConfig.host(), DBConfig.port(), DBConfig.user(), DBConfig.password(), DBConfig.database())
+    if _POOL is None or _POOL_KEY != key:
+        _POOL = pooling.MySQLConnectionPool(
+            pool_name="up_police_pool",
+            pool_size=5,
+            pool_reset_session=True,
+            host=key[0],
+            port=key[1],
+            user=key[2],
+            password=key[3],
+            database=key[4],
+            charset="utf8mb4",
+            use_unicode=True,
+        )
+        _POOL_KEY = key
+    try:
+        conn = _POOL.get_connection()
+        if not conn.is_connected():
+            conn.reconnect(attempts=2, delay=0)
+        return conn
+    except Exception:
+        return mysql.connector.connect(
+            host=key[0],
+            port=key[1],
+            user=key[2],
+            password=key[3],
+            database=key[4],
+            charset="utf8mb4",
+            use_unicode=True,
+        )
 
 
 def verify_login(username: str, plain_password: str):
