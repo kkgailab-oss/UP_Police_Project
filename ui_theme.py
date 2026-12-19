@@ -81,12 +81,12 @@ def render_theme_toggle() -> bool:
 def inject_global_theme(dark_mode: bool = False, is_logged_in: bool = True) -> None:
     """Inject the unified UP Police Executive CSS and fixed live-clock footer."""
     t = get_theme_tokens(dark_mode)
-    container_max_w = "96%" if is_logged_in else "780px"
+    container_max_w = "99%" if is_logged_in else "780px"
     container_bg = t["surface"] if is_logged_in else "transparent"
     container_border = f"1px solid {t['border']}" if is_logged_in else "none"
     container_top_border = f"4px solid {t['gold']}" if is_logged_in else "none"
     container_shadow = t["shadow"] if is_logged_in else "none"
-    container_pad = "1.4rem 1.8rem 3.8rem 1.8rem" if is_logged_in else "0.5rem 1rem 3.8rem 1rem"
+    container_pad = "1.1rem 1.5rem 3.8rem 1.5rem" if is_logged_in else "0.5rem 1rem 3.8rem 1rem"
 
     st.markdown(
         f"""
@@ -142,11 +142,20 @@ def inject_global_theme(dark_mode: bool = False, is_logged_in: bool = True) -> N
         }}
 
         /* === Sidebar Navigation & Theme Toggle === */
-        section[data-testid="stSidebar"] {{
-            min-width: 280px !important;
+        section[data-testid="stSidebar"][aria-expanded="true"] {{
+            min-width: 275px !important;
+            max-width: 295px !important;
             background-color: {t["sidebar_bg"]} !important;
             border-right: 2px solid {t["gold"]} !important;
             padding-bottom: 44px !important;
+        }}
+        section[data-testid="stSidebar"][aria-expanded="false"] {{
+            min-width: 0 !important;
+            width: 0 !important;
+            border-right: none !important;
+        }}
+        [data-testid="stMain"] > div {{
+            width: 100% !important;
         }}
         section[data-testid="stSidebar"] * {{
             color: {t["sidebar_text"]} !important;
@@ -295,7 +304,7 @@ def inject_global_theme(dark_mode: bool = False, is_logged_in: bool = True) -> N
         .portal-header-banner {{
             background: linear-gradient(135deg, #0B1F3A 0%, #16355E 100%);
             border-radius: 12px;
-            padding: 14px 20px;
+            padding: 12px 18px;
             border-left: 6px solid #C59B27;
             display: flex;
             align-items: center;
@@ -303,29 +312,31 @@ def inject_global_theme(dark_mode: bool = False, is_logged_in: bool = True) -> N
             flex-wrap: wrap;
             gap: 10px;
             box-shadow: 0 3px 12px rgba(11, 31, 58, 0.16);
-            margin-bottom: 6px;
+            margin-bottom: 4px;
+            min-height: 62px;
         }}
         .portal-header-title {{
             color: #FFFFFF !important;
-            font-size: 20px;
+            font-size: 19px;
             font-weight: 800;
             margin: 0;
-            line-height: 1.3;
+            line-height: 1.25;
         }}
         .portal-header-sub {{
-            color: #CBD5E1 !important;
-            font-size: 13px;
+            color: #E2E8F0 !important;
+            font-size: 12.5px;
             margin-top: 2px;
         }}
         .portal-role-badge {{
-            background-color: rgba(197, 155, 39, 0.2);
+            background-color: rgba(197, 155, 39, 0.22);
             color: #FDE68A !important;
             border: 1px solid #C59B27;
             padding: 4px 12px;
             border-radius: 999px;
-            font-size: 12px;
+            font-size: 11.5px;
             font-weight: 700;
             letter-spacing: 0.04em;
+            white-space: nowrap;
         }}
 
         .kpi-card {{
@@ -434,34 +445,58 @@ def inject_global_theme(dark_mode: bool = False, is_logged_in: bool = True) -> N
             font-size: 1.02rem !important;
         }}
 
-        /* === Fixed Live Status Footer (Replaces <marquee>) === */
+        /* === Fixed Live Scrolling Ticker Footer === */
         .up-police-footer {{
             position: fixed;
             bottom: 0;
             left: 0;
             right: 0;
             width: 100%;
-            height: 34px;
-            background: linear-gradient(90deg, #0B1F3A 0%, #16355E 50%, #0B1F3A 100%);
-            border-top: 2px solid #C59B27;
+            height: 36px;
+            background: linear-gradient(90deg, #0B1F3A 0%, #16355E 50%, #0B1F3A 100%) !important;
+            border-top: 2px solid #C59B27 !important;
             z-index: 1000001 !important;
             display: flex;
             align-items: center;
-            justify-content: space-between;
-            padding: 0 22px;
-            font-size: 13px;
-            font-weight: 600;
-            color: #F8FAFC !important;
+            overflow: hidden;
             box-sizing: border-box;
-            box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.25);
+            box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.28);
         }}
-        .up-police-footer span {{
-            color: #FDE68A !important;
+        [data-testid="stMain"] .up-police-footer,
+        [data-testid="stMain"] .up-police-footer *,
+        .up-police-footer,
+        .up-police-footer * {{
+            color: #FFFFFF !important;
+        }}
+        [data-testid="stMain"] .up-police-footer .footer-gold,
+        .up-police-footer .footer-gold {{
+            color: #FDE047 !important;
+            font-weight: 800 !important;
+        }}
+        .up-police-marquee-track {{
+            display: inline-block;
+            white-space: nowrap;
+            padding-left: 100%;
+            font-size: 14px;
+            font-weight: 700;
+            animation: up-police-scroll 22s linear infinite;
+        }}
+        .up-police-footer:hover .up-police-marquee-track {{
+            animation-play-state: paused;
+        }}
+        @keyframes up-police-scroll {{
+            0% {{ transform: translateX(0%); }}
+            100% {{ transform: translateX(-100%); }}
         }}
         </style>
         <div class="up-police-footer">
-            <div>🚓 <span>झांसी पुलिस, उत्तर प्रदेश</span> &nbsp;|&nbsp; दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग पोर्टल</div>
-            <div>📅 <span id="live-clock-date">...</span> &nbsp;|&nbsp; ⏰ <span id="live-clock-time">00:00:00</span></div>
+            <div class="up-police-marquee-track">
+                📅 <span id="live-clock-date" class="footer-gold">...</span>
+                &nbsp;&nbsp;|&nbsp;&nbsp;
+                ⏰ <span id="live-clock-time" class="footer-gold">00:00:00</span>
+                &nbsp;&nbsp;&nbsp;&nbsp;•&nbsp;&nbsp;&nbsp;&nbsp;
+                🚓 <span class="footer-gold">झांसी पुलिस, उत्तर प्रदेश</span> &nbsp;|&nbsp; दैनिक ड्यूटी आवंटन एवं मॉनिटरिंग वेब पोर्टल
+            </div>
         </div>
         """,
         unsafe_allow_html=True,

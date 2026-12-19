@@ -2215,7 +2215,7 @@ else:
                         else:
                             st.error("❌ पासवर्ड सेव नहीं हो सका, कृपया दोबारा प्रयास करें।")
         st.stop()
-    col_main_title, col_refresh_panel, col_logout_panel = st.columns([7, 1.5, 1.5])
+    col_main_title, col_refresh_panel, col_logout_panel = st.columns([6.8, 1.7, 1.5], vertical_alignment="center")
     with col_main_title:
         # ✅ FIX: पहले यह हेडर हमेशा "बलरामपुर पुलिस ड्यूटी पोर्टल" ही दिखाता था —
         # चाहे किसी भी जनपद/परिक्षेत्र/जोन/थाने का यूज़र लॉगिन करे। अब यह भूमिका
@@ -2253,7 +2253,7 @@ else:
         # ✅ नई सुविधा: बिना लॉगआउट किए तुरंत ताज़ा डेटा — चूंकि कहीं भी caching
         # (st.cache_data) इस्तेमाल नहीं है, इसलिए सिर्फ rerun करने से हर जगह
         # डेटाबेस से नवीनतम (fresh) जानकारी अपने आप आ जाएगी।
-        if st.button("🔄 डेटा रिफ्रेश करें", use_container_width=True):
+        if st.button("🔄 रिफ्रेश करें", use_container_width=True):
             st.rerun()
     with col_logout_panel:
         if st.button("🔒 लॉगआउट", use_container_width=True):
