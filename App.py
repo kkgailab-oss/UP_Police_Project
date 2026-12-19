@@ -1897,8 +1897,7 @@ def get_db_connection():
             password=DB_PASS,
             database=DB_NAME,
             charset='utf8mb4',
-            use_unicode=True,
-            auth_plugin='mysql_native_password'
+            use_unicode=True
         )
         return connection
     except Error as e:
