@@ -142,12 +142,13 @@ def inject_global_theme(dark_mode: bool = False, is_logged_in: bool = True) -> N
         }}
 
         /* === Sidebar Navigation & Theme Toggle === */
-        section[data-testid="stSidebar"][aria-expanded="true"] {{
-            min-width: 275px !important;
-            max-width: 295px !important;
+        section[data-testid="stSidebar"] {{
             background-color: {t["sidebar_bg"]} !important;
             border-right: 2px solid {t["gold"]} !important;
             padding-bottom: 44px !important;
+        }}
+        section[data-testid="stSidebar"] > div {{
+            background-color: {t["sidebar_bg"]} !important;
         }}
         section[data-testid="stSidebar"][aria-expanded="false"] {{
             min-width: 0 !important;
@@ -257,11 +258,46 @@ def inject_global_theme(dark_mode: bool = False, is_logged_in: bool = True) -> N
             color: {t["text_primary"]} !important;
             border-radius: 8px !important;
         }}
-        .stSelectbox > div > div, .stMultiSelect > div > div {{
+        .stSelectbox > div > div, .stMultiSelect > div > div,
+        [data-baseweb="select"] > div {{
             border: 1px solid {t["input_border"]} !important;
             background-color: {t["input_bg"]} !important;
             color: {t["text_primary"]} !important;
             border-radius: 8px !important;
+        }}
+        [data-baseweb="select"] span,
+        [data-baseweb="select"] input,
+        [data-baseweb="select"] div {{
+            color: {t["text_primary"]} !important;
+        }}
+        [data-baseweb="select"] svg {{
+            fill: {t["text_primary"]} !important;
+            color: {t["text_primary"]} !important;
+        }}
+        div[data-baseweb="popover"],
+        div[data-baseweb="popover"] ul[role="listbox"],
+        ul[data-baseweb="menu"] {{
+            background-color: {t["surface"]} !important;
+            border: 1px solid {t["border"]} !important;
+            color: {t["text_primary"]} !important;
+            border-radius: 8px !important;
+        }}
+        div[data-baseweb="popover"] li[role="option"],
+        div[data-baseweb="popover"] li[role="option"] *,
+        ul[data-baseweb="menu"] li,
+        ul[data-baseweb="menu"] li * {{
+            background-color: {t["surface"]} !important;
+            color: {t["text_primary"]} !important;
+        }}
+        div[data-baseweb="popover"] li[role="option"]:hover,
+        div[data-baseweb="popover"] li[role="option"]:hover *,
+        div[data-baseweb="popover"] li[aria-selected="true"],
+        div[data-baseweb="popover"] li[aria-selected="true"] *,
+        ul[data-baseweb="menu"] li:hover,
+        ul[data-baseweb="menu"] li:hover * {{
+            background-color: {t["gold_soft"]} !important;
+            color: {t["text_primary"]} !important;
+            font-weight: 600 !important;
         }}
         [data-testid="stForm"] {{
             background-color: {t["surface_alt"]} !important;
